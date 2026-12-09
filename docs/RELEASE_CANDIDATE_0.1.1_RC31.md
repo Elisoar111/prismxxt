@@ -1,4 +1,4 @@
-# 学序 StudyFlow 0.1.1-rc.31｜章节实时队列与学习进度可读性优化
+# prismxxt StudyFlow 0.1.1-rc.31｜章节实时队列与学习进度可读性优化
 
 ## 本版更新
 
@@ -22,4 +22,4 @@
 
 版本：`0.1.1-rc.31`。生成新的 Windows x64 NSIS 安装包，不覆盖已发布的 `rc.30`。只有在当前主分支 HEAD 对应的 React、Windows 构建和安装测试全部成功后，GitHub Actions 才会创建一次性 GitHub Release。
 
-请在学序「设置 → 版本与更新」选择 Beta 通道检查更新，下载时校验 SHA-256，关闭运行中的学序后安装。
+请在prismxxt「设置 → 版本与更新」选择 Beta 通道检查更新，下载时校验 SHA-256，关闭运行中的prismxxt后安装。

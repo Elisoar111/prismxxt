@@ -46,6 +46,32 @@ CHAPTER_HTML = (
     '</li></div>'
 )
 
+UNIT_HTML = (
+    '<div class="chapter_unit">'
+    '<div class="chapter_item"><span class="clicktitle">第一章 网络交易安全</span></div>'
+    '<ul>'
+    '<li><div id="cur42"><a class="clicktitle">1.1 网络购物的风险</a></div><span>已完成</span></li>'
+    '<li><div id="cur43"><a class="clicktitle">1.2 支付安全</a></div></li>'
+    '</ul></div>'
+    '<div class="chapter_unit">'
+    '<div class="chapter_item"><span class="clicktitle">第二章 数据保护</span></div>'
+    '<ul><li><div id="cur44"><a class="clicktitle">2.1 个人信息</a></div><span>未解锁</span></li></ul>'
+    '</div>'
+)
+
+
+def test_chapter_units_are_attached_to_each_section(monkeypatch):
+    fake = Session(UNIT_HTML, "")
+    monkeypatch.setattr(adapter, "_session", lambda: fake)
+    chapters = adapter.XuexitongAdapter().list_chapters("9:8:7")
+    assert [(item["id"], item["title"], item["unit"]) for item in chapters] == [
+        ("42", "1.1 网络购物的风险", "第一章 网络交易安全"),
+        ("43", "1.2 支付安全", "第一章 网络交易安全"),
+        ("44", "2.1 个人信息", "第二章 数据保护"),
+    ]
+    assert chapters[0]["completed"] is True
+    assert chapters[2]["locked"] is True
+
 
 def test_cookie_validation_does_not_expose_values():
     assert credentials.parse_cookie_header("_uid=123; fid=456") == {"_uid": "123", "fid": "456"}
@@ -134,6 +160,23 @@ def test_chapter_tasks_are_scoped_and_hide_credentials(monkeypatch):
     assert fake.closed
 
 
+def test_practice_cards_are_collected_with_their_own_kind(monkeypatch):
+    """练习 is a task type of its own in the catalog, not a 章节测验 under another name."""
+    payload = {"attachments": [
+        {"type": "practice", "jobid": "31", "isPassed": False,
+         "property": {"name": "随堂练习"}},
+        {"type": "attachment",
+         "property": {"module": "practice", "_jobid": "32", "name": "章节练习"}},
+    ]}
+    fake = Session(CHAPTER_HTML, "mArg=" + json.dumps(payload, ensure_ascii=False) + ";")
+    monkeypatch.setattr(adapter, "_session", lambda: fake)
+    tasks = adapter.XuexitongAdapter().list_chapter_tasks("9:8:7", "42")
+    assert [(task["type"], task["id"]) for task in tasks] == [
+        ("practice", "practice:31"),
+        ("practice", "practice:32"),
+    ]
+
+
 def test_missing_completion_flag_remains_unknown(monkeypatch):
     payload = {"attachments": [
         {"type": "read", "jobid": "21", "property": {"name": "阅读材料"}},
@@ -154,6 +197,7 @@ def test_missing_completion_flag_remains_unknown(monkeypatch):
     ("insertbook", "read"),
     ("insertflash", "flash"),
     ("work", "workid"),
+    ("practice", "practice"),
 ])
 def test_ocs_resource_module_aliases_are_read_only_metadata(module, kind):
     from studyflow.platforms.xuexitong.taskparse import normalize_card_fields
@@ -266,6 +310,44 @@ def test_xuexitong_settings_persist_and_validate(tmp_path, monkeypatch):
     assert settings.read() == desired
 
 
+def test_pending_probe_counts_unfinished_points_and_says_what_it_skipped(monkeypatch):
+    class Probe(adapter.XuexitongAdapter):
+        def _parse_chapters(self, soup):
+            return [
+                {"id": "1", "title": "第一章", "completed": True, "locked": False},
+                {"id": "2", "title": "第二章", "completed": False, "locked": False},
+                {"id": "3", "title": "第三章", "completed": False, "locked": False},
+                {"id": "4", "title": "第四章", "completed": False, "locked": False},
+                {"id": "5", "title": "第五章", "completed": False, "locked": True},
+            ]
+
+        def _read_chapter_tasks(self, course_key, chapter_id, session, *, confirmed_pending_only):
+            assert course_key == "9:8:7" and confirmed_pending_only
+            if chapter_id == "3":
+                raise RuntimeError("XUEXITONG_CARDS_UNAVAILABLE")
+            if chapter_id == "4":
+                return []
+            return [{"id": "video:1", "type": "video", "title": "看完视频",
+                     "chapter_id": chapter_id, "completed": False}]
+
+    local = Session(CHAPTER_HTML, "")
+    monkeypatch.setattr(adapter, "_session", lambda: local)
+    result = Probe().pending_tasks("9:8:7")
+    assert [url for url, _ in local.calls] == [adapter.CHAPTERS_URL]
+    # 第二章有未完成的视频；第三章读不出来要如实计数，不能当成没有任务。
+    assert result["pending"] == 1
+    assert result["tasks"][0]["chapter_title"] == "第二章"
+    assert result["checked_chapters"] == 2
+    assert result["errors"] == 1
+    assert result["pending_chapters"] == 3
+    assert result["truncated"] is True
+
+
+def test_pending_probe_rejects_a_foreign_course_key():
+    with pytest.raises(ValueError):
+        adapter.XuexitongAdapter().pending_tasks("not-a-key")
+
+
 def test_bridge_routes_new_platform_calls_without_heartbeat(monkeypatch):
     class Stub:
         def list_chapter_tasks(self, course_key, chapter_id):
@@ -286,6 +368,17 @@ def test_bridge_routes_new_platform_calls_without_heartbeat(monkeypatch):
         "course_id": "invalid", "chapter_id": "42",
     })
     assert bad["ok"] is False
+
+    class Pending:
+        def pending_tasks(self, course_key):
+            assert course_key == "9:8:7"
+            return {"pending": 0, "tasks": [], "checked_chapters": 1,
+                    "pending_chapters": 1, "truncated": False, "errors": 0}
+    monkeypatch.setitem(bridge.ADAPTERS, "xuexitong", Pending())
+    pending = bridge.dispatch({"id": "x4", "version": 1,
+                               "operation": "xuexitong.course.pending",
+                               "course_id": "9:8:7"})
+    assert pending["ok"] is True and pending["data"]["pending"] == 0
 
 
 def test_bridge_settings_roundtrip(tmp_path, monkeypatch):

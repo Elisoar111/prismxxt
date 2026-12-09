@@ -10,6 +10,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from studyflow.core import paths as app_paths
+
 DEFAULTS = {
     "playback_speed": 1.0,
     "concurrency": 2,
@@ -26,7 +28,7 @@ def validate(raw: object) -> dict[str, float | int | bool]:
     skip = raw["skip_completed"]
     verify = raw["verify_after_run"]
     if (type(speed) not in (int, float) or not 0.25 <= speed <= 2.0
-            or type(concurrency) is not int or not 1 <= concurrency <= 4
+            or type(concurrency) is not int or not 1 <= concurrency <= 8
             or type(skip) is not bool or type(verify) is not bool):
         raise ValueError("INVALID_XUEXITONG_SETTINGS")
     return {
@@ -38,8 +40,7 @@ def validate(raw: object) -> dict[str, float | int | bool]:
 
 
 def _path() -> Path:
-    base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share")
-    return base / "StudyFlow" / "xuexitong-settings-v1.json"
+    return app_paths.data_root() / "xuexitong-settings-v1.json"
 
 
 def read() -> dict[str, float | int | bool]:

@@ -29,8 +29,14 @@ _MODULE_KINDS = {
     "insertbook": "read",
     "insertflash": "flash",
     "work": "workid",
+    # 练习 cards are served by the work module on some courses and carry their own type on
+    # others; both spellings mean "this task point is a practice set, answer it with AI".
+    "practice": "practice",
+    "exercises": "practice",
 }
-CATALOG_KINDS = frozenset({"video", "audio", "document", "workid", "read", "live", "flash"})
+CATALOG_KINDS = frozenset(
+    {"video", "audio", "document", "workid", "practice", "read", "live", "flash"}
+)
 
 
 def extract_marg_payload(text: str) -> dict[str, Any] | None:

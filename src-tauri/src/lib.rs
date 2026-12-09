@@ -1,26 +1,28 @@
-mod run_identity;
-mod legacy_tasks;
-mod zhs_queue;
-mod zhidao_player;
-
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
+mod official_login;
+
+use official_login::{studyflow_official_login_open, studyflow_official_login_poll, studyflow_official_login_cancel};
 use tauri::Manager;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-struct QrBridgeWorker {
+// prismxxt ships exactly one learning platform: 学习通 (xuexitong). The
+// stateful workflows (heartbeat, embedded browser, automation and session
+// setup) keep a single long-lived Python process; every other operation is a
+// one-shot request that ends with the child.
+struct PersistentBridgeWorker {
     child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
 }
 
-impl QrBridgeWorker {
+impl PersistentBridgeWorker {
     fn start(binary: &PathBuf) -> Result<Self, String> {
         let mut command = Command::new(binary);
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
@@ -29,54 +31,60 @@ impl QrBridgeWorker {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x08000000);
         }
-        let mut child = command.spawn().map_err(|_| "Could not start QR service")?;
-        let input = child.stdin.take().ok_or("QR service stdin unavailable")?;
-        let output = BufReader::new(child.stdout.take().ok_or("QR service stdout unavailable")?);
+        let mut child = command.spawn().map_err(|_| "Could not start the learning service")?;
+        let input = child.stdin.take().ok_or("Learning service stdin unavailable")?;
+        let output = BufReader::new(child.stdout.take().ok_or("Learning service stdout unavailable")?);
         Ok(Self { child, input, output })
     }
 
     fn request(&mut self, message: &[u8], expected_id: &str) -> Result<serde_json::Value, String> {
-        self.input.write_all(message).map_err(|_| "QR service request failed")?;
-        self.input.flush().map_err(|_| "QR service flush failed")?;
+        self.input.write_all(message).map_err(|_| "Learning service request failed")?;
+        self.input.flush().map_err(|_| "Learning service flush failed")?;
         let mut line = String::new();
-        self.output.read_line(&mut line).map_err(|_| "QR service response failed")?;
+        self.output.read_line(&mut line).map_err(|_| "Learning service response failed")?;
         if line.is_empty() || line.len() > 1_048_576 {
-            return Err("QR service returned invalid data".into());
+            return Err("Learning service returned invalid data".into());
         }
         parse_jsonl_reply(line.as_bytes(), expected_id)
     }
 }
 
-impl Drop for QrBridgeWorker {
+impl Drop for PersistentBridgeWorker {
     fn drop(&mut self) {
-        // Ask Python to stop the QR child and clear only its ephemeral PNG.
-        if self.child.try_wait().ok().flatten().is_none() {
-            let _ = self.request(
-                b"{\"id\":\"shutdown\",\"version\":1,\"operation\":\"zhidao.qr.cancel\"}\n",
-                "shutdown",
-            );
-        }
+        // The graceful heartbeat stop is flushed by shutdown_owned_services
+        // before this worker is dropped; here the child must simply disappear.
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
 }
 
-type QrBridgeState = Arc<Mutex<Option<QrBridgeWorker>>>;
+type PersistentBridgeState = Arc<Mutex<Option<PersistentBridgeWorker>>>;
 
 pub(crate) fn bridge_binary(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let packaged = app.path().resource_dir().map_err(|_| "Resource directory unavailable")?
-        .join("bin").join("studyflow-bridge.exe");
+    let resources = app.path().resource_dir().map_err(|_| "Resource directory unavailable")?;
+    // The sidecar ships as a PyInstaller directory. A one-file build would have to
+    // unpack into %TEMP% first, which some machines refuse for unsigned binaries.
+    let packaged = resources.join("bin").join("studyflow-bridge").join("studyflow-bridge.exe");
     if packaged.is_file() {
         return Ok(packaged);
     }
+    let flat = resources.join("bin").join("studyflow-bridge.exe");
+    if flat.is_file() {
+        return Ok(flat);
+    }
     if cfg!(debug_assertions) {
-        let development = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..").join("packaging").join("sidecar").join("studyflow-bridge.exe");
+        let sidecar = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..").join("packaging").join("sidecar");
+        let development = sidecar.join("studyflow-bridge").join("studyflow-bridge.exe");
         if development.is_file() {
             return Ok(development);
         }
+        let flat_development = sidecar.join("studyflow-bridge.exe");
+        if flat_development.is_file() {
+            return Ok(flat_development);
+        }
     }
-    Err("Python learning service is missing; reinstall StudyFlow".into())
+    Err("Python learning service is missing; reinstall prismxxt".into())
 }
 
 fn consent_flag_path() -> Result<PathBuf, String> {
@@ -91,6 +99,8 @@ fn consent_flag_path() -> Result<PathBuf, String> {
 
 fn read_legal_resource(app: &tauri::AppHandle, name: &str, max_bytes: u64) -> Result<String, String> {
     let packaged = app.path().resource_dir().ok().map(|dir| dir.join("legal").join(name));
+    // The source tree keeps the published legal texts next to the legacy
+    // folder that ships them; only the documents themselves are read here.
     let development = if cfg!(debug_assertions) {
         Some(PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("..").join("legacy").join("zhidao").join(name))
@@ -195,11 +205,11 @@ fn studyflow_read_document(
         )?);
     }
     if document_id == "source" {
-        // Keep the original Zhidao provenance, then include the cross-platform
+        // Keep the original provenance, then include the cross-platform
         // registers that are shipped alongside the application. Do not rely on
         // a GitHub connection to show GPL attribution offline.
         for (filename, heading) in [
-            ("STUDYFLOW_SOURCE_PROVENANCE.md", "StudyFlow 源码迁移记录"),
+            ("STUDYFLOW_SOURCE_PROVENANCE.md", "prismxxt 源码迁移记录"),
             ("THIRD_PARTY_LICENSES.md", "第三方许可证来源登记"),
             ("THIRD_PARTY_LICENSES_ADDENDUM.md", "第三方许可证增量登记"),
         ] {
@@ -216,6 +226,120 @@ fn studyflow_read_document(
     }))
 }
 
+// ---------------------------------------------------------------------------
+// IPC validation
+//
+// Every request crossing the Tauri boundary is checked here before the Python
+// service is spawned. The match below is an allow-list: an operation that is
+// not listed reaches the final arm and is rejected, so an unknown or
+// misspelled operation can never be forwarded. Each arm also validates the
+// arguments the service would otherwise parse, which keeps malformed input,
+// unbounded strings and out-of-range numbers out of the sidecar.
+// ---------------------------------------------------------------------------
+
+fn provider_id_arg(request: &serde_json::Value) -> bool {
+    request.get("provider_id").and_then(|v| v.as_str())
+        .is_some_and(|v| !v.is_empty() && v.len() <= 40
+            && v.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-'))
+}
+
+fn token_id_arg(value: &serde_json::Value) -> bool {
+    value.as_str().is_some_and(|v| v.len() == 32 && v.bytes().all(|c| c.is_ascii_hexdigit()))
+}
+
+// 学习通 identifies a course as three colon separated numeric segments. Any
+// other shape is not a course identity and never reaches the service.
+fn course_scope_arg(value: &serde_json::Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        let parts: Vec<&str> = text.split(':').collect();
+        parts.len() == 3 && parts.iter().all(|part|
+            !part.is_empty() && part.len() <= 24 && part.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+fn optional_course_scope_arg(request: &serde_json::Value) -> bool {
+    request.get("course_id").map_or(true, course_scope_arg)
+}
+
+fn digit_id_arg(value: &serde_json::Value) -> bool {
+    value.as_str().is_some_and(|text| !text.is_empty() && text.len() <= 24
+        && text.bytes().all(|b| b.is_ascii_digit()))
+}
+
+// Pause/resume/stop never accept a "graceful" flag from the renderer: only the
+// native shutdown path may request a graceful stop, and a control without an
+// explicit run identity could stop a replacement run.
+fn run_control_args(request: &serde_json::Value) -> bool {
+    request.get("graceful").is_none()
+        && request.get("run_id").and_then(|v| v.as_str()).is_some_and(|id|
+            !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+// Only the official 学习通 web origins may be loaded by the embedded browser.
+// The renderer never picks an arbitrary URL: scheme, credentials, port and the
+// exact host family are all fixed here.
+fn is_official_xuexitong_url(text: &str) -> bool {
+    if text.len() > 2048 || text.contains('\r') || text.contains('\n') || text.contains('\0') {
+        return false;
+    }
+    let Ok(url) = tauri::Url::parse(text) else { return false; };
+    url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.host_str().is_some_and(|host|
+            host == "chaoxing.com" || host.ends_with(".chaoxing.com"))
+}
+
+// Automation options may be passed in an "options" object or at the top level;
+// both are read so a flattened request cannot bypass the bounds.
+fn automation_option<'a>(request: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    request.get(key).or_else(|| request.get("options").and_then(|options| options.get(key)))
+}
+
+// AI settings describe providers, a model and a key. The exact key set is the
+// service's business; the native boundary only guarantees that everything
+// forwarded is bounded, so no unbounded blob or control character crosses.
+fn bounded_settings_scalar(value: &serde_json::Value) -> bool {
+    value.is_boolean()
+        || value.as_i64().is_some()
+        || value.as_f64().is_some_and(|n| n.is_finite())
+        || value.as_str().is_some_and(|text| text.len() <= 2048
+            && !text.contains('\r') && !text.contains('\n') && !text.contains('\0'))
+}
+
+fn bounded_settings_key(key: &str) -> bool {
+    !key.is_empty() && key.len() <= 40
+        && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b == b'-')
+}
+
+// One provider entry: flat fields plus a bounded list of model names. Nothing
+// deeper is accepted, so a nested object can never smuggle an unbounded tree.
+fn bounded_provider_entry(value: &serde_json::Value) -> bool {
+    value.as_object().is_some_and(|entry| {
+        !entry.is_empty() && entry.len() <= 8 && entry.iter().all(|(key, item)| {
+            bounded_settings_key(key)
+                && (bounded_settings_scalar(item)
+                    || item.as_array().is_some_and(|models| {
+                        models.len() <= 20 && models.iter().all(bounded_settings_scalar)
+                    }))
+        })
+    })
+}
+
+fn bounded_settings_arg(request: &serde_json::Value) -> bool {
+    request.get("settings").and_then(|v| v.as_object()).is_some_and(|settings| {
+        !settings.is_empty() && settings.len() <= 16 && settings.iter().all(|(key, value)| {
+            bounded_settings_key(key)
+                && (bounded_settings_scalar(value)
+                    || (key == "providers"
+                        && value.as_array().is_some_and(|items| {
+                            items.len() <= 16 && items.iter().all(bounded_provider_entry)
+                        })))
+        })
+    })
+}
+
 fn validate(request: &serde_json::Value) -> Result<(), String> {
     let id = request.get("id").and_then(|v| v.as_str()).unwrap_or("");
     if id.is_empty() || id.len() > 128 || request.get("version").and_then(|v| v.as_i64()) != Some(1) {
@@ -223,72 +347,18 @@ fn validate(request: &serde_json::Value) -> Result<(), String> {
     }
     let operation = request.get("operation").and_then(|v| v.as_str()).unwrap_or("");
     match operation {
-        "questionbank.providers" | "questionbank.tokens.list" => Ok(()),
-        "questionbank.tokens.add"
-            if request.get("provider_id").and_then(|v| v.as_str())
-                .is_some_and(|v| !v.is_empty() && v.len() <= 40
-                    && v.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-'))
-            && request.get("label").and_then(|v| v.as_str())
-                .is_some_and(|v| !v.trim().is_empty() && v.chars().count() <= 50)
-            && request.get("token").and_then(|v| v.as_str())
-                .is_some_and(|v| (8..=512).contains(&v.len())
-                    && v.bytes().all(|c| c.is_ascii_graphic()))
-            => Ok(()),
-        "questionbank.tokens.import"
-            if request.get("provider_id").and_then(|v| v.as_str())
-                .is_some_and(|v| !v.is_empty() && v.len() <= 40
-                    && v.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-'))
-            && request.get("lines").and_then(|v| v.as_str())
-                .is_some_and(|v| !v.trim().is_empty() && v.len() <= 65_000
-                    && v.lines().filter(|line| !line.trim().is_empty()).count() <= 100)
-            => Ok(()),
-        "questionbank.tokens.rotation"
-            if request.get("provider_id").and_then(|v| v.as_str())
-                .is_some_and(|v| !v.is_empty() && v.len() <= 40
-                    && v.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-'))
-            && matches!(request.get("mode").and_then(|v| v.as_str()), Some("fixed" | "round_robin"))
-            => Ok(()),
-        "questionbank.tokens.check"
-            if request.get("token_id").and_then(|v| v.as_str())
-                .is_some_and(|v| v.len() == 32 && v.bytes().all(|c| c.is_ascii_hexdigit()))
-            && request.get("include_quota").map_or(true, |v| v.is_boolean())
-            => Ok(()),
-        "questionbank.tokens.select" | "questionbank.tokens.remove"
-            if request.get("token_id").and_then(|v| v.as_str())
-                .is_some_and(|v| v.len() == 32 && v.bytes().all(|c| c.is_ascii_hexdigit()))
-            => Ok(()),
-        "questionbank.query"
-            if request.get("provider_id").and_then(|v| v.as_str())
-                .is_some_and(|v| !v.is_empty() && v.len() <= 40
-                    && v.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-'))
-            && request.get("token_id").map_or(true, |v| v.as_str()
-                .is_some_and(|s| s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit())))
-            && request.get("question").and_then(|q| q.as_object()).is_some_and(|q| {
-                q.get("title").and_then(|v| v.as_str())
-                    .is_some_and(|s| !s.trim().is_empty() && s.chars().count() <= 4000)
-                && q.get("question_type").map_or(true, |v| v.as_str()
-                    .is_some_and(|s| s.chars().count() <= 40))
-                && q.get("options").map_or(true, |v| {
-                    v.as_str().is_some_and(|s| s.chars().count() <= 4000)
-                    || v.as_array().is_some_and(|items| items.len() <= 20
-                        && items.iter().all(|item| item.as_object().is_some_and(|entry| {
-                            entry.get("key").map_or(true, |value| value.as_str()
-                                .is_some_and(|s| s.chars().count() <= 10))
-                            && entry.get("text").and_then(|value| value.as_str())
-                                .is_some_and(|s| !s.trim().is_empty() && s.chars().count() <= 500)
-                        })))
-                })
-            })
-            => Ok(()),
-        "ping" | "platform.status" | "yuketang.clear" | "updates.settings.get" | "updates.latest"
-        | "zhidao.qr.start" | "zhidao.qr.status" | "zhidao.qr.cancel"
-        | "zhidao.progress.sync" | "zhidao.player.settings.get"
-        | "zhidao.diagnose" | "zhidao.session.clear" | "zhidao.cache.clear"
-        | "studyflow.consent.status" | "studyflow.consent.accept" | "yuketang.scope.get"
-        | "yuketang.session.marker" | "xuexitong.session.clear" | "xuexitong.settings.get"
-        | "ucampus.session.info" | "ucampus.session.clear"
-        | "ucampus.socket.diagnose"
-        | "ucampus.fabricated.capabilities" => Ok(()),
+        // Argument-free operations. They either read local state or take no
+        // input at all, so the envelope check above is the whole contract.
+        "ping" | "platform.status"
+        | "studyflow.consent.status" | "studyflow.consent.accept"
+        | "updates.settings.get" | "updates.latest" | "updates.sources"
+        | "questionbank.providers" | "questionbank.tokens.list"
+        | "xuexitong.session.clear" | "xuexitong.settings.get"
+        | "xuexitong.cache.get" | "xuexitong.cache.clear"
+        | "xuexitong.browser.status" | "xuexitong.browser.launch" | "xuexitong.browser.close"
+        | "xuexitong.automation.status" | "xuexitong.ai.settings.get" => Ok(()),
+        // 学习通 is the only platform this build supports.
+        "courses.list" if request.get("platform").and_then(|p| p.as_str()) == Some("xuexitong") => Ok(()),
         "updates.settings.save" if request.get("settings").is_some_and(|value|
             matches!(value.get("channel").and_then(|v| v.as_str()), Some("stable" | "beta"))
             && matches!(value.get("mode").and_then(|v| v.as_str()), Some("notify" | "download"))) => Ok(()),
@@ -301,237 +371,137 @@ fn validate(request: &serde_json::Value) -> Result<(), String> {
             .and_then(|v| v.as_str()).is_some_and(|v| !v.is_empty() && v.len() <= 80)
             && (operation != "updates.download" || request.get("release_version")
                 .and_then(|v| v.as_str()).is_some_and(|v| !v.is_empty() && v.len() <= 80)) => Ok(()),
-        "zhidao.progress.verify" | "zhidao.player.target"
-            if request.get("course_key").and_then(|x| x.as_str())
-                .is_some_and(|key| key.len() == 64
-                    && key.bytes().all(|ch| ch.is_ascii_digit() || (b'a'..=b'f').contains(&ch))) => Ok(()),
-        // ZHS task options are per-course or global. Validate the optional
-        // course key at the native IPC boundary just like the Python adapter.
-        "zhidao.zhs.settings.get" if request.get("course_key").map_or(true, |key| key.as_str()
-            .is_some_and(|key| key.len() == 64
-                && key.bytes().all(|ch| ch.is_ascii_digit() || (b'a'..=b'f').contains(&ch)))) => Ok(()),
-        "zhidao.zhs.settings.save" if request.get("settings").is_some_and(|value| value.is_object())
-            && request.get("course_key").map_or(true, |key| key.as_str()
-                .is_some_and(|key| key.len() == 64
-                    && key.bytes().all(|ch| ch.is_ascii_digit() || (b'a'..=b'f').contains(&ch)))) => Ok(()),
-        "zhidao.player.settings.save" if request.get("settings").map_or(false, |x| x.is_object()) => Ok(()),
-        "zhidao.course.detail" if request.get("course_key").and_then(|x| x.as_str())
-            .is_some_and(|key| key.len() == 64
-                && key.bytes().all(|ch| ch.is_ascii_digit() || (b'a'..=b'f').contains(&ch))) => Ok(()),
-        "zhidao.document.read" if request.get("document_id").and_then(|x| x.as_str())
-            .is_some_and(|id| matches!(id, "terms" | "privacy" | "license" | "source")) => Ok(()),
-        // The mastery worker shares the existing ZHS sidecar session with the
-        // manual exercise panel. Check the same course identity at native IPC.
-        "zhidao.mastery.auto.start" if request.get("course_key").and_then(|x| x.as_str())
-            .is_some_and(|key| key.len() == 64
-                && key.bytes().all(|ch| ch.is_ascii_digit() || (b'a'..=b'f').contains(&ch)))
-            && request.get("settings").and_then(|x| x.as_object()).is_some_and(|opts| {
-                let mode = opts.get("first_round_mode").and_then(|v| v.as_str()).unwrap_or("bank_only");
-                matches!(mode, "bank_only" | "bank_ai" | "ai_first" | "arbitrary_first")
-                    && opts.get("target").and_then(|v| v.as_u64()).is_some_and(|n| (1..=100).contains(&n))
-                    && opts.get("max_rounds").and_then(|v| v.as_u64()).is_some_and(|n| (1..=30).contains(&n))
-                    && opts.get("max_minutes").and_then(|v| v.as_u64()).is_some_and(|n| (1..=720).contains(&n))
-                    && opts.get("stagnation_rounds").and_then(|v| v.as_u64()).is_some_and(|n| (1..=10).contains(&n))
-                    && opts.get("max_ai_calls").and_then(|v| v.as_u64()).is_some_and(|n| (1..=100).contains(&n))
-                    && opts.get("use_external_bank").map_or(true, |v| v.is_boolean())
-                    && opts.get("max_external_calls").map_or(true, |v| v.as_u64()
-                        .is_some_and(|n| (1..=200).contains(&n)))
-                    && matches!(opts.get("scope_mode").and_then(|v| v.as_str()).unwrap_or("all"),
-                                "all" | "first_n" | "single" | "selected")
-                    && opts.get("chapter_count").map_or(true, |v| v.as_u64()
-                        .is_some_and(|n| (1..=200).contains(&n)))
-                    && opts.get("chapter_indices").map_or(true, |v| v.as_array()
-                        .is_some_and(|items| items.len() <= 200
-                            && items.iter().all(|item| item.as_u64()
-                                .is_some_and(|n| (1..=200).contains(&n)))
-                            && {
-                                let indices: std::collections::HashSet<_> = items.iter()
-                                    .filter_map(|item| item.as_u64()).collect();
-                                indices.len() == items.len()
-                            }))
-                    && (match opts.get("scope_mode").and_then(|v| v.as_str()).unwrap_or("all") {
-                        "single" => opts.get("chapter_indices").and_then(|v| v.as_array())
-                            .is_some_and(|arr| arr.len() == 1),
-                        "selected" => opts.get("chapter_indices").and_then(|v| v.as_array())
-                            .is_some_and(|arr| !arr.is_empty()),
-                        _ => true,
-                    })
-                    && (opts.get("use_external_bank").and_then(|v| v.as_bool()) != Some(true)
-                        || (opts.get("external_provider_id").and_then(|v| v.as_str())
-                            .is_some_and(|s| !s.is_empty() && s.len() <= 40
-                                && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-'))
-                            && opts.get("external_token_id").and_then(|v| v.as_str())
-                                 .is_some_and(|s| s.is_empty() || (s.len() == 32
-                                    && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))))))
-                    && opts.get("api_key").map_or(matches!(mode, "bank_only" | "arbitrary_first"), |k| k.as_str()
-                        .is_some_and(|s| s.len() <= 256 && !s.contains('\r') && !s.contains('\n')
-                            && (matches!(mode, "bank_only" | "arbitrary_first") || !s.trim().is_empty())))
-            }) => Ok(()),
-        "zhidao.mastery.auto.status" if request.get("course_key").and_then(|x| x.as_str())
-            .is_some_and(|key| key.len() == 64
-                && key.bytes().all(|ch| ch.is_ascii_digit() || (b'a'..=b'f').contains(&ch))) => Ok(()),
-        "zhidao.mastery.auto.control" if request.get("course_key").and_then(|x| x.as_str())
-            .is_some_and(|key| key.len() == 64
-                && key.bytes().all(|ch| ch.is_ascii_digit() || (b'a'..=b'f').contains(&ch)))
-            && matches!(request.get("action").and_then(|v| v.as_str()), Some("pause" | "resume" | "stop")) => Ok(()),
-        "zhidao.mastery.catalog" | "zhidao.mastery.round.active"
-        | "zhidao.mastery.round.start" | "zhidao.mastery.round.submit"
-        | "zhidao.mastery.round.discard" | "zhidao.mastery.wrong"
-            if request.get("course_key").and_then(|x| x.as_str())
-                .is_some_and(|key| key.len() == 64
-                    && key.bytes().all(|ch| ch.is_ascii_digit() || (b'a'..=b'f').contains(&ch)))
-            && (operation == "zhidao.mastery.catalog"
-                || request.get("knowledge_id").and_then(|v| v.as_str())
-                    .is_some_and(|id| !id.is_empty() && id.len() <= 24
-                        && id.bytes().all(|c| c.is_ascii_digit()))) => Ok(()),
-        "zhidao.mastery.round.answer" if request.get("course_key").and_then(|x| x.as_str())
-            .is_some_and(|key| key.len() == 64
-                && key.bytes().all(|ch| ch.is_ascii_digit() || (b'a'..=b'f').contains(&ch)))
-            && request.get("knowledge_id").and_then(|v| v.as_str())
-                .is_some_and(|id| !id.is_empty() && id.len() <= 24
-                    && id.bytes().all(|c| c.is_ascii_digit()))
-            && request.get("question_id").and_then(|v| v.as_str())
-                .is_some_and(|id| !id.is_empty() && id.len() <= 24
-                    && id.bytes().all(|c| c.is_ascii_digit()))
-            && request.get("answer").is_some_and(|v| v.is_string() || v.is_number() || v.is_array()) => Ok(()),
-        "courses.list" if matches!(request.get("platform").and_then(|p| p.as_str()), Some("zhidao" | "yuketang" | "xuexitong" | "ucampus")) => Ok(()),
-        "ucampus.monitor.status" | "ucampus.monitor.tick" => Ok(()),
-        "ucampus.monitor.configure" if request.get("enabled").and_then(|v| v.as_bool())
-            .is_some_and(|enabled| !enabled || (
-                request.get("course_id").and_then(|x| x.as_str())
-                    .is_some_and(|x| !x.is_empty() && x.len() <= 128
-                        && x.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b':' || b == b'+'))
-                && request.get("unit_id").and_then(|x| x.as_str())
-                    .is_some_and(|x| !x.is_empty() && x.len() <= 128
-                        && x.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b':' || b == b'+'))
-            )) => Ok(()),
-        "ucampus.session.login" if request.get("username").and_then(|v| v.as_str())
-            .is_some_and(|s| !s.trim().is_empty() && s.len() <= 128
-                && !s.contains('\r') && !s.contains('\n') && !s.contains('\0'))
-            && request.get("password").and_then(|v| v.as_str())
-                .is_some_and(|s| !s.is_empty() && s.len() <= 256
-                    && !s.contains('\r') && !s.contains('\n') && !s.contains('\0'))
-                => Ok(()),
-        "ucampus.session.configure" if request.get("configuration").and_then(|v| v.as_object())
-            .is_some_and(|data| data.len() >= 2 && data.len() <= 6
-                && matches!(data.get("variant").and_then(|v| v.as_str()), Some("ai" | "classic"))
-                && data.get("cookie").and_then(|v| v.as_str()).is_some_and(|s|
-                    !s.is_empty() && s.len() <= 8192 && !s.contains('\r') && !s.contains('\n'))
-                && data.get("catalog_url").map_or(true, |v| v.as_str().is_some_and(|s|
-                    s.len() <= 2048 && !s.contains('\r') && !s.contains('\n')))
-                && data.get("authorization").map_or(true, |v| v.as_str().is_some_and(|s|
-                    s.len() <= 8192 && !s.contains('\r') && !s.contains('\n')))
-                && data.get("annotator_token").map_or(true, |v| v.as_str().is_some_and(|s|
-                    s.len() <= 4096 && !s.contains('\r') && !s.contains('\n')))
-                && data.get("school_id").map_or(true, |v| v.as_str().is_some_and(|s|
-                    s.len() <= 24 && s.bytes().all(|c| c.is_ascii_digit())))) => Ok(()),
-        "ucampus.units.list" | "ucampus.unit.tasks" | "ucampus.progress.verify" if request.get("course_id")
-            .and_then(|v| v.as_str()).is_some_and(|v| !v.is_empty() && v.len() <= 128
-                && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b':' || b == b'+'))
-            && (operation == "ucampus.units.list" || request.get("unit_id")
-                .and_then(|v| v.as_str()).is_some_and(|v| !v.is_empty() && v.len() <= 128
-                && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b':' || b == b'+')))
-                => Ok(()),
-        "ucampus.fabricated.status" | "ucampus.fabricated.history" if request.get("course_id").and_then(|v| v.as_str())
-            .is_some_and(|v| !v.is_empty() && v.len() <= 128
-                && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b':' || b == b'+')) => Ok(()),
-        "ucampus.fabricated.start" if request.get("course_id").and_then(|v| v.as_str())
-            .is_some_and(|v| !v.is_empty() && v.len() <= 128
-                && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b':' || b == b'+'))
-            && request.get("unit_id").and_then(|v| v.as_str())
-                .is_some_and(|v| !v.is_empty() && v.len() <= 128
-                    && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b':' || b == b'+'))
-            && request.get("pulses").map_or(true, |v| v.as_u64().is_some_and(|n| (1..=100).contains(&n)))
-            && request.get("speed").map_or(true, |v| v.as_f64().is_some_and(|n| (0.25..=16.0).contains(&n)))
-            && request.get("duration_seconds").map_or(true, |v| v.as_f64().is_some_and(|n| (1.0..=36000.0).contains(&n)))
-            && request.get("heartbeat_interval").map_or(true, |v| v.as_f64().is_some_and(|n| (0.01..=3600.0).contains(&n)))
-            && request.get("instant_complete").map_or(true, |v| v.is_boolean()) => Ok(()),
-        "ucampus.fabricated.pause" | "ucampus.fabricated.resume" | "ucampus.fabricated.stop"
-            if request.get("graceful").is_none()
-                && request.get("course_id").and_then(|v| v.as_str())
-                    .is_some_and(|v| !v.is_empty() && v.len() <= 128
-                        && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b':' || b == b'+'))
-                && request.get("run_id").and_then(|v| v.as_str())
-                    .is_some_and(|id| id.len() == 32
-                        && id.bytes().all(|b| b.is_ascii_hexdigit())) => Ok(()),
+        "questionbank.tokens.add"
+            if provider_id_arg(request)
+            && request.get("label").and_then(|v| v.as_str())
+                .is_some_and(|v| !v.trim().is_empty() && v.chars().count() <= 50)
+            && request.get("token").and_then(|v| v.as_str())
+                .is_some_and(|v| (8..=512).contains(&v.len())
+                    && v.bytes().all(|c| c.is_ascii_graphic()))
+            => Ok(()),
+        "questionbank.tokens.import"
+            if provider_id_arg(request)
+            && request.get("lines").and_then(|v| v.as_str())
+                .is_some_and(|v| !v.trim().is_empty() && v.len() <= 65_000
+                    && v.lines().filter(|line| !line.trim().is_empty()).count() <= 100)
+            => Ok(()),
+        "questionbank.tokens.rotation"
+            if provider_id_arg(request)
+            && matches!(request.get("mode").and_then(|v| v.as_str()), Some("fixed" | "round_robin"))
+            => Ok(()),
+        "questionbank.tokens.check"
+            if request.get("token_id").is_some_and(token_id_arg)
+            && request.get("include_quota").map_or(true, |v| v.is_boolean())
+            => Ok(()),
+        "questionbank.tokens.select" | "questionbank.tokens.remove"
+            if request.get("token_id").is_some_and(token_id_arg) => Ok(()),
+        "questionbank.query"
+            if provider_id_arg(request)
+            && request.get("question").is_some_and(|value| {
+                value.get("title").and_then(|v| v.as_str())
+                    .is_some_and(|v| !v.trim().is_empty() && v.chars().count() <= 4000)
+            })
+            && request.get("token_id").map_or(true, token_id_arg) => Ok(()),
         "xuexitong.session.configure" if request.get("cookie").and_then(|v| v.as_str())
             .is_some_and(|value| !value.is_empty() && value.len() <= 8192
                 && !value.contains('\r') && !value.contains('\n')) => Ok(()),
-        "xuexitong.chapters.list" | "xuexitong.chapter.tasks" if request.get("course_id").and_then(|v| v.as_str())
+        // Phone + password sign-in. The password is never logged and never
+        // echoed back; only its length and line-freedom are checked here.
+        "xuexitong.session.login" if request.get("phone").and_then(|v| v.as_str())
             .is_some_and(|value| {
-                let parts: Vec<&str> = value.split(':').collect();
-                parts.len() == 3 && parts.iter().all(|part|
-                    !part.is_empty() && part.len() <= 24
-                    && part.bytes().all(|c| c.is_ascii_digit()))
-            }) && (operation == "xuexitong.chapters.list"
-                || request.get("chapter_id").and_then(|v| v.as_str()).is_some_and(|id|
-                    !id.is_empty() && id.len() <= 24
-                    && id.bytes().all(|c| c.is_ascii_digit()))) => Ok(()),
-        "xuexitong.heartbeat.start" if request.get("course_id").and_then(|v| v.as_str())
-            .is_some_and(|value| {
-                let parts: Vec<&str> = value.split(':').collect();
-                parts.len() == 3 && parts.iter().all(|part|
-                    !part.is_empty() && part.len() <= 24
-                    && part.bytes().all(|c| c.is_ascii_digit()))
+                let count = value.chars().count();
+                (5..=64).contains(&count)
+                    && !value.contains('\r') && !value.contains('\n') && !value.contains('\0')
             })
+            && request.get("password").and_then(|v| v.as_str())
+                .is_some_and(|value| (1..=128).contains(&value.len())
+                    && !value.contains('\r') && !value.contains('\n') && !value.contains('\0'))
+            && request.get("remember").map_or(true, |v| v.is_boolean())
+            && request.get("force").map_or(true, |v| v.is_boolean()) => Ok(()),
+        "xuexitong.session.login.saved" | "xuexitong.session.account"
+        | "xuexitong.session.qr.start" => Ok(()),
+        "xuexitong.session.qr.poll" | "xuexitong.session.qr.cancel"
+            if request.get("attempt_id").and_then(|v| v.as_str()).is_some_and(|id|
+                id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) => Ok(()),
+        "xuexitong.session.profile" if request.get("refresh").map_or(true, |v| v.is_boolean()) => Ok(()),
+        "xuexitong.chapters.list" | "xuexitong.chapter.tasks" | "xuexitong.course.pending"
+            if request.get("course_id").is_some_and(course_scope_arg)
+            && (operation != "xuexitong.chapter.tasks"
+                || request.get("chapter_id").is_some_and(digit_id_arg)) => Ok(()),
+        "xuexitong.heartbeat.start"
+            if request.get("course_id").is_some_and(course_scope_arg)
             && request.get("settings").map_or(true, |value| value.is_object())
             && request.get("dtype").map_or(true, |value|
                 matches!(value.as_str(), Some("Video" | "Audio")))
             && request.get("speed").map_or(true, |v| v.as_f64().is_some_and(|n| (0.25..=2.0).contains(&n)))
-            && request.get("jobs").map_or(true, |v| v.as_u64().is_some_and(|n| (1..=4).contains(&n))) => Ok(()),
-        "xuexitong.heartbeat.status" if request.get("course_id").map_or(true, |v| v.as_str()
-            .is_some_and(|key| key.len() <= 96 && {
-                let parts: Vec<&str> = key.split(':').collect();
-                parts.len() == 3 && parts.iter().all(|part|
-                    !part.is_empty() && part.len() <= 24
-                    && part.bytes().all(|c| c.is_ascii_digit()))
-            })) => Ok(()),
-        "xuexitong.heartbeat.logs" if request.get("limit").map_or(true, |v| v.as_u64()
-            .is_some_and(|n| n <= 500))
-            && request.get("course_id").map_or(true, |v| v.as_str()
-                .is_some_and(|key| key.len() <= 96 && {
-                    let parts: Vec<&str> = key.split(':').collect();
-                    parts.len() == 3 && parts.iter().all(|part|
-                        !part.is_empty() && part.len() <= 24
-                        && part.bytes().all(|c| c.is_ascii_digit()))
-                })) => Ok(()),
+            && request.get("jobs").map_or(true, |v| v.as_u64().is_some_and(|n| (1..=8).contains(&n))) => Ok(()),
+        "xuexitong.heartbeat.status" if optional_course_scope_arg(request) => Ok(()),
+        "xuexitong.heartbeat.logs"
+            if request.get("limit").map_or(true, |v| v.as_u64().is_some_and(|n| n <= 500))
+            && optional_course_scope_arg(request) => Ok(()),
         "xuexitong.heartbeat.pause" | "xuexitong.heartbeat.resume" | "xuexitong.heartbeat.stop"
-            if request.get("graceful").is_none()
-                && request.get("run_id").and_then(|v| v.as_str()).is_some_and(|id|
-                    !id.is_empty() && id.len() <= 64
-                    && id.bytes().all(|c| c.is_ascii_hexdigit())) => Ok(()),
+            if run_control_args(request) => Ok(()),
         "xuexitong.settings.save" if request.get("settings").and_then(|v| v.as_object())
             .is_some_and(|value| value.len() == 4
                 && value.get("playback_speed").and_then(|v| v.as_f64()).is_some_and(|n| (0.25..=2.0).contains(&n))
-                && value.get("concurrency").and_then(|v| v.as_u64()).is_some_and(|n| (1..=4).contains(&n))
+                && value.get("concurrency").and_then(|v| v.as_u64()).is_some_and(|n| (1..=8).contains(&n))
                 && value.get("skip_completed").and_then(|v| v.as_bool()).is_some()
                 && value.get("verify_after_run").and_then(|v| v.as_bool()).is_some()) => Ok(()),
-        "videos.list" if request.get("platform").and_then(|p| p.as_str()) == Some("yuketang") => Ok(()),
-        "yuketang.course.detail" if request.get("course_id").and_then(|x| x.as_str())
-            .is_some_and(|id| !id.is_empty() && id.len() <= 24 && id.bytes().all(|c| c.is_ascii_digit()))
-            && request.get("offset").and_then(|x| x.as_u64()).is_some_and(|n| n <= 5000)
-            && request.get("limit").and_then(|x| x.as_u64()).is_some_and(|n| (1..=12).contains(&n)) => Ok(()),
-
-        "yuketang.progress" if request.get("run_id").and_then(|x| x.as_str())
-            .is_some_and(|id| {
-                let mut parts = id.split('-');
-                matches!((parts.next(),parts.next(),parts.next()), (Some(a), Some(b), None)
-                    if !a.is_empty() && a.len()<=15 && a.bytes().all(|ch| ch.is_ascii_digit())
-                    && !b.is_empty() && b.len()<=20 && b.bytes().all(|ch| ch.is_ascii_digit()))
+        "xuexitong.quiz.answer"
+            if request.get("mode").map_or(true, |value|
+                matches!(value.as_str(), Some("assist" | "auto"))) => Ok(()),
+        "xuexitong.browser.open" if request.get("url").and_then(|v| v.as_str())
+            .is_some_and(is_official_xuexitong_url) => Ok(()),
+        "xuexitong.automation.start"
+            if request.get("course_id").is_some_and(course_scope_arg)
+            && request.get("chapter_id").map_or(true, digit_id_arg)
+            && request.get("options").map_or(true, |value| value.is_object())
+            && automation_option(request, "playback_speed").map_or(true, |value|
+                value.as_f64().is_some_and(|n| (1.0..=4.0).contains(&n)))
+            && automation_option(request, "quiz_mode").map_or(true, |value|
+                matches!(value.as_str(), Some("off" | "assist" | "auto")))
+            && automation_option(request, "task_mode").map_or(true, |value|
+                matches!(value.as_str(), Some("all" | "document" | "quiz"))) => Ok(()),
+        "xuexitong.automation.logs"
+            if request.get("limit").map_or(true, |v| v.as_u64().is_some_and(|n| (1..=500).contains(&n)))
+            && optional_course_scope_arg(request) => Ok(()),
+        "xuexitong.automation.pause" | "xuexitong.automation.resume" | "xuexitong.automation.stop"
+            if run_control_args(request) => Ok(()),
+        "xuexitong.ai.settings.save" if bounded_settings_arg(request) => Ok(()),
+        "xuexitong.ai.models.list" if request.get("provider").and_then(|v| v.as_object())
+            .is_some_and(|provider| {
+                provider.get("id").and_then(|v| v.as_str()).is_some()
+                    && provider.get("base_url").and_then(|v| v.as_str()).is_some()
+                    && provider.iter().all(|(key, value)| {
+                        matches!(key.as_str(), "id" | "base_url" | "protocol" | "api_key")
+                            && value.as_str().is_some() && bounded_settings_scalar(value)
+                    })
             }) => Ok(()),
-        "yuketang.configure" if request.get("configuration").map_or(false, |x| x.is_object()) => Ok(()),
-        "yuketang.scope.save" if request.get("scope").and_then(|x| x.as_object()).is_some_and(|scope|
-            scope.keys().all(|key| matches!(key.as_str(), "classroom_id" | "university_id" | "sign"))
-            && ["classroom_id", "university_id"].iter().all(|key| scope.get(*key).and_then(|x| x.as_str())
-                .is_some_and(|id| !id.trim().is_empty() && id.trim().len()<=24 && id.trim().bytes().all(|ch| ch.is_ascii_digit())))
-            && scope.get("sign").map_or(true, |value| value.as_str().is_some_and(|sign| sign.len()<=2048))) => Ok(()),
-        "yuketang.settings.get" => Ok(()),
-        "yuketang.settings.save" if request.get("settings").map_or(false, |x| x.is_object()) => Ok(()),
-        "zhidao.cookie.import"
-            if request.get("content").and_then(|v| v.as_str()).map_or(false, |v| v.as_bytes().len() <= 262_144)
-                && matches!(request.get("mode").and_then(|v| v.as_str()), Some("file" | "text")) => Ok(()),
         _ => Err("Operation not permitted".into()),
     }
+}
+
+// Stateful operations share one long-lived process: heartbeat and automation
+// runs are background threads whose run identity lives in that process, the
+// embedded browser session is owned by it, and the session commands seed it.
+// Routed one-shot, child.wait_with_output() would close stdin and the process
+// (with its threads and browser) would exit immediately.
+fn needs_persistent_sidecar(operation: &str) -> bool {
+    operation.starts_with("xuexitong.heartbeat.")
+        || operation.starts_with("xuexitong.automation.")
+        || operation.starts_with("xuexitong.browser.")
+        || matches!(
+            operation,
+            "xuexitong.session.configure"
+                | "xuexitong.session.clear"
+                | "xuexitong.session.profile"
+                | "xuexitong.session.login"
+                | "xuexitong.session.login.saved"
+                | "xuexitong.session.qr.start"
+                | "xuexitong.session.qr.poll"
+                | "xuexitong.session.qr.cancel"
+                | "xuexitong.quiz.answer"
+        )
 }
 
 fn parse_jsonl_reply(stdout: &[u8], expected_id: &str) -> Result<serde_json::Value, String> {
@@ -555,8 +525,9 @@ fn parse_jsonl_reply(stdout: &[u8], expected_id: &str) -> Result<serde_json::Val
 }
 
 #[tauri::command]
-async fn bridge_request(app: tauri::AppHandle, request: serde_json::Value)
+async fn bridge_request(app: tauri::AppHandle, webview: tauri::WebviewWindow, request: serde_json::Value)
     -> Result<serde_json::Value, String> {
+    if webview.label() != "main" { return Err("Operation not permitted".into()); }
     validate(&request)?;
     let binary = bridge_binary(&app)?;
     let mut message = serde_json::to_vec(&request).map_err(|_| "Request encoding failed")?;
@@ -566,35 +537,23 @@ async fn bridge_request(app: tauri::AppHandle, request: serde_json::Value)
     message.push(b'\n');
     let expected_id = request.get("id").and_then(|value| value.as_str())
         .ok_or("Invalid request id")?.to_string();
-    // QR, heartbeat and mastery exercise workflows must share a long-lived
-    // Python process. Mastery start launches a background daemon thread and
-    // its active exam/submit state lives in that process. If it were routed as
-    // a one-shot request, child.wait_with_output() would close stdin and the
-    // Python process would exit immediately, terminating the thread.
-    let is_persistent = request.get("operation").and_then(|x| x.as_str())
-        .map_or(false, |op| op.starts_with("zhidao.qr.")
-                        || op.starts_with("zhidao.mastery.")
-                        || op.starts_with("xuexitong.heartbeat.")
-                        || op.starts_with("ucampus.socket.")
-                        || op.starts_with("ucampus.fabricated.")
-                        || op.starts_with("ucampus.monitor.")
-                        || matches!(op, "xuexitong.session.configure" | "xuexitong.session.clear"
-                            | "ucampus.session.login" | "ucampus.session.configure" | "ucampus.session.clear"));
+    let is_persistent = request.get("operation").and_then(|value| value.as_str())
+        .is_some_and(needs_persistent_sidecar);
     if is_persistent {
-        // These stateful operations share a single process and its
-        // scheduler, answer draft, submission and QR state. Other operations
-        // deliberately retain the one-shot behavior.
-        let shared = app.state::<QrBridgeState>().inner().clone();
+        // These stateful operations share a single process and its scheduler,
+        // browser and run state. Other operations deliberately retain the
+        // one-shot behavior.
+        let shared = app.state::<PersistentBridgeState>().inner().clone();
         return tauri::async_runtime::spawn_blocking(move || {
-            let mut slot = shared.lock().map_err(|_| "QR service lock failed")?;
+            let mut slot = shared.lock().map_err(|_| "Learning service lock failed")?;
             if slot.is_none() {
-                *slot = Some(QrBridgeWorker::start(&binary)?);
+                *slot = Some(PersistentBridgeWorker::start(&binary)?);
             }
-            let reply = slot.as_mut().ok_or("QR service unavailable")?
+            let reply = slot.as_mut().ok_or("Learning service unavailable")?
                 .request(&message, &expected_id);
             if reply.is_err() { *slot = None; }
             reply
-        }).await.map_err(|_| "QR service worker crashed".to_string())?;
+        }).await.map_err(|_| "Learning service worker crashed".to_string())?;
     }
     tauri::async_runtime::spawn_blocking(move || -> Result<serde_json::Value, String> {
         let mut command = Command::new(binary);
@@ -616,216 +575,12 @@ async fn bridge_request(app: tauri::AppHandle, request: serde_json::Value)
     }).await.map_err(|_| "Python service worker crashed".to_string())?
 }
 
-#[tauri::command]
-fn zhidao_open_official_site() -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        Command::new("cmd.exe")
-            .args(["/C", "start", "", "https://www.zhihuishu.com/"])
-            .creation_flags(0x08000000)
-            .spawn()
-            .map_err(|_| "OFFICIAL_SITE_OPEN_FAILED")?;
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        Err("WINDOWS_ONLY".into())
-    }
-}
-
-// Never accept an arbitrary browser URL from the renderer.
-fn ucampus_official_url(mode: &str) -> Result<&'static str, String> {
-    match mode {
-        "ai" => Ok("https://uai.unipus.cn/"),
-        "classic" => Ok("https://u.unipus.cn/"),
-        "qr" => Ok("https://sso.unipus.cn/sso/login"),
-        _ => Err("UCAMPUS_OFFICIAL_LINK_INVALID".into()),
-    }
-}
-
-#[tauri::command]
-fn ucampus_open_official_site(mode: String) -> Result<(), String> {
-    let url = ucampus_official_url(&mode)?;
-    #[cfg(windows)]
-    {
-        Command::new("explorer.exe")
-            .arg(url)
-            .spawn()
-            .map_err(|_| "UCAMPUS_OFFICIAL_SITE_OPEN_FAILED".to_string())?;
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = url;
-        Err("WINDOWS_ONLY".into())
-    }
-}
-
-// Auth happens on the provider's actual site. The remote page is never given
-// a Tauri capability, and tokens are exchanged only through native code/sidecar.
-const UCAMPUS_AUTH_WINDOW: &str = "ucampus-official-auth";
-const UCAMPUS_QR_WINDOW: &str = "ucampus-official-qr";
-
-fn ucampus_login_window_target(mode: Option<&str>) -> Result<(&'static str, &'static str), String> {
-    match mode.unwrap_or("ai") {
-        "ai" => Ok((UCAMPUS_AUTH_WINDOW, "https://uai.unipus.cn/")),
-        "qr" => Ok((UCAMPUS_QR_WINDOW, "https://sso.unipus.cn/sso/login")),
-        _ => Err("UCAMPUS_LOGIN_MODE_INVALID".to_string()),
-    }
-}
-
-fn ucampus_auth_destination_allowed(url: &tauri::Url) -> bool {
-    url.scheme() == "https"
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.port().is_none()
-        && matches!(url.host_str(), Some(
-            "sso.unipus.cn" | "uai.unipus.cn" | "ucontent.unipus.cn" |
-            "ucloud.unipus.cn" | "passport.unipus.cn" | "birdflock.unipus.cn"
-        ))
-}
-
-fn ucampus_jwt_cookie_shape(value: &str) -> bool {
-    (10..=4096).contains(&value.len()) && value.split('.').count() == 3
-        && value.split('.').all(|segment| !segment.is_empty() &&
-            segment.as_bytes().iter().all(|byte|
-                byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
-}
-
-// The JWT payload is an *untrusted* hint, never proof of authentication.
-// Server acceptance is still checked by a separate read-only course request.
-fn ucampus_jwt_cookie_expired(value: &str) -> bool {
-    use base64::Engine as _;
-    if !ucampus_jwt_cookie_shape(value) { return false; }
-    let payload = value.split('.').nth(1).unwrap_or_default();
-    let Ok(decoded) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload)
-        else { return false; };
-    if decoded.len() > 4096 { return false; }
-    let Ok(claims) = serde_json::from_slice::<serde_json::Value>(&decoded)
-        else { return false; };
-    let Some(exp) = claims.get("exp").and_then(|value| value.as_i64())
-        else { return false; };
-    let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else { return false; };
-    exp <= now.as_secs() as i64
-}
-
-fn ucampus_jwt_cookie_valid(value: &str) -> bool {
-    ucampus_jwt_cookie_shape(value) && !ucampus_jwt_cookie_expired(value)
-}
-
-#[tauri::command]
-async fn ucampus_login_window_start(app: tauri::AppHandle, mode: Option<String>) -> Result<(), String> {
-    let (label, destination) = ucampus_login_window_target(mode.as_deref())?;
-    // WebView2 initialization and show/focus can block on native work.
-    // Run that work off the frontend IPC thread so a slow/failed QR page
-    // cannot freeze the main StudyFlow window.
-    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
-        if let Some(window) = app.get_webview_window(label) {
-            window.show().map_err(|_| "UCAMPUS_LOGIN_WINDOW_UNAVAILABLE".to_string())?;
-            window.set_focus().map_err(|_| "UCAMPUS_LOGIN_WINDOW_UNAVAILABLE".to_string())?;
-            return Ok(());
-        }
-        let url = destination.parse()
-            .map_err(|_| "UCAMPUS_LOGIN_WINDOW_UNAVAILABLE".to_string())?;
-        let profile = app.path().app_local_data_dir()
-            .map_err(|_| "UCAMPUS_LOGIN_WINDOW_UNAVAILABLE".to_string())?
-            .join(label);
-        tauri::WebviewWindowBuilder::new(
-            &app, label, tauri::WebviewUrl::External(url))
-            .title(if label == UCAMPUS_QR_WINDOW {
-                "U校园 · 官方二维码登录"
-            } else {
-                "U校园 · 官方账号登录（图片/数字验证码）"
-            })
-            .inner_size(970.0, 710.0)
-            .min_inner_size(660.0, 480.0)
-            .data_directory(profile)
-            .incognito(true)
-            .on_navigation(ucampus_auth_destination_allowed)
-            .build()
-            .map_err(|_| "UCAMPUS_LOGIN_WINDOW_UNAVAILABLE".to_string())?;
-        Ok(())
-    }).await.map_err(|_| "UCAMPUS_LOGIN_WINDOW_UNAVAILABLE".to_string())?
-}
-
-#[tauri::command]
-async fn ucampus_login_window_import(app: tauri::AppHandle, mode: Option<String>)
-    -> Result<serde_json::Value, String> {
-    let (label, _) = ucampus_login_window_target(mode.as_deref())?;
-    let window = app.get_webview_window(label)
-        .ok_or_else(|| "UCAMPUS_LOGIN_WINDOW_MISSING".to_string())?;
-    // Windows WebView2 cookie access must not execute in a synchronous IPC
-    // handler: Tauri documents a deadlock on the UI thread.
-    let jwt = tauri::async_runtime::spawn_blocking(move || {
-        let url: tauri::Url = "https://uai.unipus.cn/".parse()
-            .map_err(|_| "UCAMPUS_LOGIN_COOKIE_UNAVAILABLE".to_string())?;
-        let cookies = window.cookies_for_url(url)
-            .map_err(|_| "UCAMPUS_LOGIN_COOKIE_UNAVAILABLE".to_string())?;
-        let mut expired = false;
-        for cookie in cookies.into_iter().filter(|cookie| cookie.name() == "jwt") {
-            let value = cookie.value();
-            if ucampus_jwt_cookie_valid(value) {
-                return Ok(value.to_string());
-            }
-            expired |= ucampus_jwt_cookie_expired(value);
-        }
-        Err(if expired { "UCAMPUS_LOGIN_COOKIE_EXPIRED" } else {
-            "UCAMPUS_LOGIN_COOKIE_MISSING" }.to_string())
-    }).await.map_err(|_| "UCAMPUS_LOGIN_COOKIE_UNAVAILABLE".to_string())??;
-    // No JWT/Cookie is sent to the frontend. It is forwarded solely to the
-    // already validated local sidecar which persists into Credential Manager.
-    let request = serde_json::json!({
-        "id": uuid::Uuid::new_v4().to_string(), "version": 1,
-        "operation": "ucampus.session.configure",
-        "configuration": {
-            "variant": "ai", "catalog_url": "", "cookie": format!("jwt={jwt}"),
-            "authorization": "", "annotator_token": "", "school_id": ""
-        }
-    });
-    let reply = bridge_request(app.clone(), request).await
-        .map_err(|_| "UCAMPUS_LOGIN_SAVE_FAILED".to_string())?;
-    if reply.get("ok").and_then(|v| v.as_bool()) != Some(true) {
-        return Err("UCAMPUS_LOGIN_SAVE_FAILED".to_string());
-    }
-    // Successful import must not leave another persistent copy of the
-    // bearer token in the embedded browser profile.
-    // Browser-data operations are synchronous on Windows/WebView2.
-    // Never execute them directly on the asynchronous IPC/UI executor.
-    if let Some(window) = app.get_webview_window(label) {
-        let _ = tauri::async_runtime::spawn_blocking(move || {
-            let _ = window.clear_all_browsing_data();
-            let _ = window.close();
-        }).await;
-    }
-    Ok(serde_json::json!({"saved": true}))
-}
-
-#[tauri::command]
-async fn ucampus_login_window_close(app: tauri::AppHandle, mode: Option<String>) -> Result<(), String> {
-    let labels: Vec<&'static str> = match mode.as_deref() {
-        None => vec![UCAMPUS_AUTH_WINDOW, UCAMPUS_QR_WINDOW],
-        Some(value) => vec![ucampus_login_window_target(Some(value))?.0],
-    };
-    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
-        for label in labels {
-            if let Some(window) = app.get_webview_window(label) {
-                let _ = window.clear_all_browsing_data();
-                window.close().map_err(|_| "UCAMPUS_LOGIN_WINDOW_UNAVAILABLE".to_string())?;
-            }
-        }
-        Ok(())
-    }).await.map_err(|_| "UCAMPUS_LOGIN_WINDOW_UNAVAILABLE".to_string())?
-}
-
 // An explicit Exit IPC command does not necessarily destroy the main window
 // before the process exits. Stop only services owned by this instance first,
 // so the next installer can replace the bundled bridge executable.
 fn shutdown_owned_services(app: &tauri::AppHandle) {
-    app.state::<legacy_tasks::LegacyTasks>().shutdown();
-    app.state::<zhidao_player::ZhidaoPlayerManager>().shutdown();
-    let qr_worker = app.state::<QrBridgeState>();
-    if let Ok(mut guard) = qr_worker.lock() {
+    let bridge = app.state::<PersistentBridgeState>();
+    if let Ok(mut guard) = bridge.lock() {
         if let Some(worker) = guard.as_mut() {
             // Flush heartbeat state before the child is killed.
             let _ = worker.request(
@@ -833,8 +588,8 @@ fn shutdown_owned_services(app: &tauri::AppHandle) {
                 "hb-shutdown",
             );
             let _ = worker.request(
-                b"{\"id\":\"uf-hb-shutdown\",\"version\":1,\"operation\":\"ucampus.fabricated.stop\",\"graceful\":true}\n",
-                "uf-hb-shutdown",
+                b"{\"id\":\"qr-shutdown\",\"version\":1,\"operation\":\"xuexitong.session.qr.shutdown\"}\n",
+                "qr-shutdown",
             );
         }
         guard.take();
@@ -864,7 +619,7 @@ fn studyflow_exit(app: tauri::AppHandle) {
 }
 
 fn studyflow_release_url(tag: Option<&str>) -> Result<String, String> {
-    const BASE: &str = "https://github.com/07xh/StudyFlow/releases";
+    const BASE: &str = "https://github.com/Elisoar111/prismxxt/releases";
     let Some(tag) = tag else { return Ok(BASE.into()); };
     // Native boundary never accepts arbitrary URLs from React. Validate a
     // version-shaped tag and construct the official repository path ourselves.
@@ -899,29 +654,11 @@ fn studyflow_open_releases(tag: Option<String>) -> Result<(), String> {
     }
 }
 
-/// Open the author's fixed homepage outside the application.
-#[tauri::command]
-fn studyflow_open_author_site() -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        Command::new("explorer.exe")
-            .arg("https://0701000.xyz/")
-            .spawn()
-            .map_err(|_| "AUTHOR_SITE_OPEN_FAILED".to_string())?;
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        Err("WINDOWS_ONLY".into())
-    }
-}
-
-/// Fixed open-source destinations: React may choose a known entry, never an arbitrary URL.
+/// Fixed open-source destinations: React may choose a known entry, never an
+/// arbitrary URL. Only attribution for code this build still ships is listed.
 fn studyflow_source_url(kind: &str) -> Result<&'static str, String> {
     match kind {
-        "repository" => Ok("https://github.com/07xh/StudyFlow"),
-        "zhs" => Ok("https://github.com/pjm314159/zhs"),
-        "yuketang" => Ok("https://github.com/07xh/yuketang-heartbeat"),
+        "repository" => Ok("https://github.com/Elisoar111/prismxxt"),
         "chaoxing" => Ok("https://github.com/Samueli924/chaoxing"),
         _ => Err("SOURCE_LINK_INVALID".into()),
     }
@@ -985,41 +722,6 @@ fn updates_open_folder() -> Result<(), String> {
     { Err("WINDOWS_ONLY".into()) }
 }
 
-#[tauri::command]
-fn zhidao_open_data_folder() -> Result<(), String> {
-    let home = std::env::var_os("USERPROFILE").ok_or("USERPROFILE_UNAVAILABLE")?;
-    let folder = PathBuf::from(home).join(".zhs");
-    std::fs::create_dir_all(&folder).map_err(|_| "ZHS_DATA_FOLDER_UNAVAILABLE")?;
-    #[cfg(windows)]
-    {
-        Command::new("explorer.exe").arg(folder).spawn()
-            .map_err(|_| "ZHS_DATA_FOLDER_OPEN_FAILED")?;
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        Err("WINDOWS_ONLY".into())
-    }
-}
-
-#[tauri::command]
-fn launch_zhidao_legacy() -> Result<(), String> {
-    let dir = std::env::var_os("LOCALAPPDATA").ok_or("Windows app directory unavailable")?;
-    let script = PathBuf::from(dir).join("ZHSDesktop").join("Zhidao-GUI.ps1");
-    if !script.is_file() {
-        return Err("原版知到客户端未安装，请先安装并登录".into());
-    }
-    let mut cmd = Command::new("powershell.exe");
-    cmd.args(["-NoProfile", "-File"]).arg(script);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    cmd.spawn().map_err(|_| "无法打开原版知到登录窗口")?;
-    Ok(())
-}
-
 // Restore the existing renderer and its live IPC state; never open a second window.
 fn show_main_from_tray(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -1029,19 +731,147 @@ fn show_main_from_tray(app: &tauri::AppHandle) {
     }
 }
 
+// The window cannot open without a writable WebView2 profile directory. Some
+// machines refuse writes outside the program's own folder for unsigned
+// binaries; WebView2 then fails with 0x800700AA and the process exits before any
+// window shows. Trying several directories, and reporting a failure in a dialog,
+// keeps that situation diagnosable instead of looking like "won't open".
+
+static LAST_PANIC: Mutex<Option<String>> = Mutex::new(None);
+
+fn install_panic_recorder() {
+    std::panic::set_hook(Box::new(|info| {
+        let text = if let Some(message) = info.payload().downcast_ref::<&str>() {
+            (*message).to_string()
+        } else if let Some(message) = info.payload().downcast_ref::<String>() {
+            message.clone()
+        } else {
+            "未知错误".to_string()
+        };
+        if let Ok(mut slot) = LAST_PANIC.lock() {
+            *slot = Some(text);
+        }
+    }));
+}
+
+fn take_panic_message() -> String {
+    LAST_PANIC
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take())
+        .unwrap_or_else(|| "未知错误".to_string())
+}
+
+fn probe_writable(dir: &Path) -> bool {
+    if fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(".studyflow-write-test");
+    let written = fs::write(&probe, b"ok").is_ok();
+    let _ = fs::remove_file(&probe);
+    written
+}
+
+fn webview_candidates() -> Vec<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(base) = std::env::var_os("LOCALAPPDATA") {
+        candidates.push(PathBuf::from(base).join("StudyFlow").join("webview2"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("data").join("webview2"));
+        }
+    }
+    candidates.push(std::env::temp_dir().join("studyflow-webview2"));
+    candidates
+}
+
+/// The data folder the Python sidecar must use, or None when the plain
+/// %LOCALAPPDATA% location is the one in use.
+///
+/// The sidecar used to compute %LOCALAPPDATA%\\StudyFlow on its own. On a
+/// machine that forbids an unsigned program from writing there, the window
+/// already fell back to a folder beside the executable, so settings saved in
+/// the UI landed in one place and the sidecar read another. Publishing the
+/// chosen folder keeps both sides on the same files.
+fn sidecar_data_dir() -> Option<PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA")?;
+    let default = PathBuf::from(local).join("StudyFlow");
+    let published = std::env::var_os("STUDYFLOW_DATA_DIR").map(PathBuf::from)?;
+    if published == default {
+        None
+    } else {
+        Some(published)
+    }
+}
+
+fn prepare_runtime_dirs() -> Result<PathBuf, String> {
+    let candidates = webview_candidates();
+    prepare_runtime_dirs_from(&candidates)
+}
+
+fn prepare_runtime_dirs_from(candidates: &[PathBuf]) -> Result<PathBuf, String> {
+    let mut tried: Vec<String> = Vec::new();
+    for candidate in candidates {
+        if probe_writable(candidate) {
+            std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", candidate);
+            let tmp = candidate
+                .parent()
+                .map(|parent| parent.join("tmp"))
+                .unwrap_or_else(|| candidate.join("tmp"));
+            if probe_writable(&tmp) {
+                // The sidecar starts Python, which also wants a writable temp.
+                std::env::set_var("TEMP", &tmp);
+                std::env::set_var("TMP", &tmp);
+            }
+            if let Some(parent) = candidate.parent() {
+                let data = parent.join("data");
+                if probe_writable(&data) {
+                    std::env::set_var("STUDYFLOW_DATA_DIR", &data);
+                }
+            }
+            return Ok(candidate.clone());
+        }
+        tried.push(candidate.display().to_string());
+    }
+    Err(format!(
+        "找不到可写的用户数据目录，界面无法启动。\n已尝试：\n{}",
+        tried.join("\n")
+    ))
+}
+
+#[cfg(windows)]
+fn show_startup_error(message: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    let body: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+    let title: Vec<u16> = "prismxxt".encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        MessageBoxW(std::ptr::null_mut(), body.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR);
+    }
+}
+
+#[cfg(not(windows))]
+fn show_startup_error(message: &str) {
+    eprintln!("{message}");
+}
 pub fn run() {
-    tauri::Builder::default()
-        .manage(Arc::new(Mutex::new(None::<QrBridgeWorker>)))
-        .manage(legacy_tasks::LegacyTasks::default())
-        .manage(zhidao_player::ZhidaoPlayerManager::default())
+    if let Err(message) = prepare_runtime_dirs() {
+        show_startup_error(&message);
+        std::process::exit(1);
+    }
+    install_panic_recorder();
+    let built = tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
+        .manage(Arc::new(Mutex::new(None::<PersistentBridgeWorker>)))
         .manage(ShutdownState::default())
+        .manage(official_login::OfficialLoginState::default())
         .setup(|app| {
             // Built-in Windows tray; no OCS UI or second browser/HTTP listener.
-            let show = MenuItem::with_id(app, "tray-show", "显示学序", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "tray-quit", "完全退出学序", true, None::<&str>)?;
+            let show = MenuItem::with_id(app, "tray-show", "显示 prismxxt", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "tray-quit", "完全退出 prismxxt", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
             let icon = app.default_window_icon().ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::NotFound, "StudyFlow icon missing")
+                std::io::Error::new(std::io::ErrorKind::NotFound, "prismxxt icon missing")
             })?.clone();
             TrayIconBuilder::new()
                 .icon(icon)
@@ -1069,13 +899,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            bridge_request, launch_zhidao_legacy, zhidao_open_data_folder, zhidao_open_official_site, ucampus_open_official_site, ucampus_login_window_start, ucampus_login_window_import, ucampus_login_window_close, studyflow_exit, updates_open_folder, studyflow_open_releases, studyflow_open_author_site, studyflow_open_source_site, studyflow_open_question_bank_site,
+            bridge_request, studyflow_exit, updates_open_folder, studyflow_open_releases, studyflow_open_source_site, studyflow_open_question_bank_site,
             studyflow_consent_status, studyflow_consent_accept, studyflow_read_document,
-            zhidao_player::zhidao_player_prepare, zhidao_player::zhidao_player_start,
-            zhidao_player::zhidao_player_status, zhidao_player::zhidao_player_stop,
-            zhidao_player::zhidao_player_clear_web_profile,
-            legacy_tasks::legacy_start, legacy_tasks::legacy_status, legacy_tasks::legacy_stop,
-            legacy_tasks::zhs_queue_stop_video
+            studyflow_official_login_open, studyflow_official_login_poll, studyflow_official_login_cancel
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" { return; }
@@ -1100,23 +926,109 @@ pub fn run() {
                 _ => {}
             }
         })
-        .run(tauri::generate_context!())
-        .expect("Failed to launch StudyFlow");
+        .build(tauri::generate_context!());
+    let app = match built {
+        Ok(app) => app,
+        Err(error) => {
+            show_startup_error(&format!("无法初始化桌面窗口：{error}"));
+            std::process::exit(1);
+        }
+    };
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        app.run(|_, _| {});
+    }));
+    if outcome.is_err() {
+        let reason = take_panic_message();
+        show_startup_error(&format!(
+            "界面启动失败：{reason}\n\n请把 prismxxt 安装或解压到有写入权限的目录（例如 D:\\prismxxt），或关闭限制程序写盘的防护软件后重试。"
+        ));
+        std::process::exit(1);
+    }
 }
-
 
 
 #[cfg(test)]
 mod ipc_validation_tests {
-    use super::{parse_jsonl_reply, validate, studyflow_release_url, studyflow_source_url, ucampus_official_url};
+    use super::*;
+
+    #[test]
+    fn runtime_candidates_end_with_the_temp_fallback() {
+        let candidates = webview_candidates();
+        assert!(candidates.len() >= 2);
+        assert!(candidates.last().unwrap().ends_with("studyflow-webview2"));
+    }
+
+    fn scratch_dir(tag: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("probe-{}-{}", tag, std::process::id()))
+    }
+
+    #[test]
+    fn the_first_writable_candidate_wins_and_a_blocked_one_is_skipped() {
+        let base = scratch_dir("select");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        // A regular file where the folder should be: create_dir_all must fail.
+        let blocked = base.join("blocked");
+        fs::write(&blocked, b"x").unwrap();
+        let good = base.join("good").join("webview2");
+        let chosen = prepare_runtime_dirs_from(&[blocked.clone(), good.clone()])
+            .expect("the writable candidate is used");
+        assert_eq!(chosen, good);
+        assert_eq!(std::env::var_os("WEBVIEW2_USER_DATA_FOLDER"), Some(good.into_os_string()));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn no_writable_candidate_is_an_error_that_lists_what_was_tried() {
+        let base = scratch_dir("none");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let blocked = base.join("blocked");
+        fs::write(&blocked, b"x").unwrap();
+        let error = prepare_runtime_dirs_from(&[blocked.clone()]).unwrap_err();
+        assert!(error.contains(&blocked.display().to_string()));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_writable_directory_is_detected_and_an_impossible_one_is_rejected() {
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("probe-test-{}", std::process::id()));
+        assert!(probe_writable(&base));
+        let _ = fs::remove_dir_all(&base);
+
+        let blocker = base.join("blocker");
+        fs::create_dir_all(&base).unwrap();
+        fs::write(&blocker, b"x").unwrap();
+        assert!(!probe_writable(&blocker.join("child")));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    use super::{needs_persistent_sidecar, parse_jsonl_reply, studyflow_release_url, studyflow_source_url, validate};
     use serde_json::json;
+
+    const COURSE: &str = "100001:200002:300003";
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+    fn request(operation: &str, extra: serde_json::Value) -> serde_json::Value {
+        let mut value = json!({"id": "req-1", "version": 1, "operation": operation});
+        if let (Some(target), Some(source)) = (value.as_object_mut(), extra.as_object()) {
+            for (key, item) in source {
+                target.insert(key.clone(), item.clone());
+            }
+        }
+        value
+    }
 
     #[test]
     fn official_release_navigation_only_accepts_version_tags() {
         assert_eq!(studyflow_release_url(None).unwrap(),
-            "https://github.com/07xh/StudyFlow/releases");
-        assert_eq!(studyflow_release_url(Some("v0.1.1-rc.25")).unwrap(),
-            "https://github.com/07xh/StudyFlow/releases/tag/v0.1.1-rc.25");
+            "https://github.com/Elisoar111/prismxxt/releases");
+        assert_eq!(studyflow_release_url(Some("v1.0.0-rc001")).unwrap(),
+            "https://github.com/Elisoar111/prismxxt/releases/tag/v1.0.0-rc001");
         for unsafe_tag in ["https://evil.example", "../other", "rc.25", "v../../bad", "v1.2.3/evil", "v1.2@evil"] {
             assert!(studyflow_release_url(Some(unsafe_tag)).is_err());
         }
@@ -1125,14 +1037,12 @@ mod ipc_validation_tests {
     #[test]
     fn opens_only_allowlisted_open_source_destinations() {
         assert_eq!(studyflow_source_url("repository").unwrap(),
-            "https://github.com/07xh/StudyFlow");
-        assert_eq!(studyflow_source_url("zhs").unwrap(),
-            "https://github.com/pjm314159/zhs");
-        assert_eq!(studyflow_source_url("yuketang").unwrap(),
-            "https://github.com/07xh/yuketang-heartbeat");
+            "https://github.com/Elisoar111/prismxxt");
         assert_eq!(studyflow_source_url("chaoxing").unwrap(),
             "https://github.com/Samueli924/chaoxing");
-        for value in ["", "../", "https://example.test/", "releases", "token", "repo/../../"] {
+        // Attribution for the removed platforms is gone with their code.
+        for value in ["", "../", "https://example.test/", "releases", "token", "repo/../../",
+                      "zhs", "yuketang", "ucampus"] {
             assert!(studyflow_source_url(value).is_err());
         }
     }
@@ -1172,337 +1082,469 @@ mod ipc_validation_tests {
     }
 
     #[test]
-    fn allows_zhidao_qr_lifecycle_operations() {
-        for operation in ["zhidao.qr.start", "zhidao.qr.status", "zhidao.qr.cancel"] {
-            let request = json!({"id":"qr-test","version":1,"operation":operation});
-            assert!(validate(&request).is_ok(), "QR operation was rejected: {operation}");
+    fn validate_accepts_the_kept_xuexitong_surface() {
+        let accepted = vec![
+            request("ping", json!({})),
+            request("platform.status", json!({})),
+            request("courses.list", json!({"platform": "xuexitong"})),
+            request("studyflow.consent.status", json!({})),
+            request("studyflow.consent.accept", json!({})),
+            request("updates.settings.get", json!({})),
+            request("updates.settings.save", json!({"settings": {"channel": "stable", "mode": "notify"}})),
+            request("updates.check", json!({"current_version": "0.1.1-rc.68"})),
+            request("updates.download", json!({"current_version": "0.1.1-rc.68", "release_version": "0.1.1"})),
+            request("updates.changelog", json!({"current_version": "0.1.1-rc.68", "history": true})),
+            request("updates.latest", json!({})),
+            request("updates.sources", json!({})),
+            request("questionbank.providers", json!({})),
+            request("questionbank.tokens.list", json!({})),
+            request("questionbank.tokens.add", json!({"provider_id": "siliconflow", "label": "主令牌", "token": "sk-abcdefgh12345"})),
+            request("questionbank.tokens.import", json!({"provider_id": "siliconflow", "lines": "label,sk-abcdefgh12345"})),
+            request("questionbank.tokens.rotation", json!({"provider_id": "siliconflow", "mode": "round_robin"})),
+            request("questionbank.tokens.check", json!({"token_id": TOKEN})),
+            request("questionbank.tokens.select", json!({"token_id": TOKEN})),
+            request("questionbank.tokens.remove", json!({"token_id": TOKEN})),
+            request("xuexitong.session.configure", json!({"cookie": "_uid=1; fid=2"})),
+            request("xuexitong.session.login", json!({"phone": "16656080152", "password": "{{SECRET_cwyzqi27}}", "remember": true})),
+            request("xuexitong.session.login.saved", json!({})),
+            request("xuexitong.session.account", json!({})),
+            request("xuexitong.session.clear", json!({})),
+            request("xuexitong.settings.get", json!({})),
+            request("xuexitong.settings.save", json!({"settings": {"playback_speed": 1.5, "concurrency": 2, "skip_completed": true, "verify_after_run": false}})),
+            request("xuexitong.cache.get", json!({})),
+            request("xuexitong.cache.clear", json!({})),
+            request("xuexitong.chapters.list", json!({"course_id": COURSE})),
+            request("xuexitong.chapter.tasks", json!({"course_id": COURSE, "chapter_id": "300003"})),
+            request("xuexitong.course.pending", json!({"course_id": COURSE})),
+            request("xuexitong.quiz.answer", json!({"mode": "assist"})),
+            request("xuexitong.heartbeat.start", json!({"course_id": COURSE, "dtype": "Video", "speed": 1.0, "jobs": 2})),
+            request("xuexitong.heartbeat.status", json!({})),
+            request("xuexitong.heartbeat.logs", json!({"limit": 30, "course_id": COURSE})),
+            request("xuexitong.heartbeat.pause", json!({"run_id": "abcdef0123456789"})),
+            request("xuexitong.heartbeat.resume", json!({"run_id": "abcdef0123456789"})),
+            request("xuexitong.heartbeat.stop", json!({"run_id": "abcdef0123456789"})),
+            request("xuexitong.browser.status", json!({})),
+            request("xuexitong.browser.launch", json!({})),
+            request("xuexitong.browser.open", json!({"url": "https://mooc1.chaoxing.com/visit/courses"})),
+            request("xuexitong.browser.close", json!({})),
+            request("xuexitong.automation.start", json!({"course_id": COURSE, "options": {"playback_speed": 2.0, "quiz_mode": "assist"}})),
+            request("xuexitong.automation.status", json!({})),
+            request("xuexitong.automation.logs", json!({"limit": 30})),
+            request("xuexitong.automation.pause", json!({"run_id": "abcdef0123456789"})),
+            request("xuexitong.automation.resume", json!({"run_id": "abcdef0123456789"})),
+            request("xuexitong.automation.stop", json!({"run_id": "abcdef0123456789"})),
+            request("xuexitong.ai.settings.get", json!({})),
+            request("xuexitong.ai.settings.save", json!({"settings": {
+                "enabled": true, "provider_id": "deepseek", "model": "deepseek-flash",
+                "providers": [{
+                    "id": "deepseek", "label": "DeepSeek",
+                    "base_url": "https://api.deepseek.com", "protocol": "openai",
+                    "models": ["deepseek-flash", "deepseek-v4-pro"], "api_key": "sk-sample"
+                }]
+            }})),
+        ];
+        for body in accepted {
+            assert!(validate(&body).is_ok(), "kept operation rejected: {body}");
         }
     }
 
     #[test]
-    fn ucampus_auth_window_restricts_navigation_and_bearer_cookie() {
-        assert!(super::ucampus_auth_destination_allowed(
-            &"https://sso.unipus.cn/sso/login".parse().unwrap()));
-        assert!(super::ucampus_auth_destination_allowed(
-            &"https://uai.unipus.cn/".parse().unwrap()));
-        assert_eq!(super::ucampus_login_window_target(Some("qr")).unwrap(),
-            (super::UCAMPUS_QR_WINDOW, "https://sso.unipus.cn/sso/login"));
-        assert_eq!(super::ucampus_login_window_target(None).unwrap().0,
-            super::UCAMPUS_AUTH_WINDOW);
-        assert!(super::ucampus_login_window_target(Some("external")).is_err());
-        for url in [
-            "https://evil.example/", "http://uai.unipus.cn/",
-            "https://uai.unipus.cn.evil.example/",
-            "https://uai.unipus.cn:444/", "https://user@uai.unipus.cn/"
-        ] {
-            assert!(!super::ucampus_auth_destination_allowed(&url.parse().unwrap()));
-        }
-        assert!(super::ucampus_jwt_cookie_valid("header.payload.signature"));
-        // An expired JWT is never imported even if its shape is valid.
-        use base64::Engine as _;
-        let make = |expiry: i64| {
-            let payload = format!(r#"{{"exp":{expiry}}}"#);
-            let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(payload);
-            format!("header.{encoded}.signature")
-        };
-        assert!(super::ucampus_jwt_cookie_expired(&make(1)));
-        assert!(!super::ucampus_jwt_cookie_valid(&make(1)));
-        assert!(!super::ucampus_jwt_cookie_expired(&make(4_102_444_800)));
-        assert!(super::ucampus_jwt_cookie_valid(&make(4_102_444_800)));
-        assert!(!super::ucampus_jwt_cookie_valid("jwt=header.payload.signature"));
-        assert!(!super::ucampus_jwt_cookie_valid("header.payload.sig\\r\\nBad:1"));
-    }
-
-    #[test]
-    fn ucampus_official_urls_are_constant_first_party_pages() {
-        assert_eq!(ucampus_official_url("ai").unwrap(), "https://uai.unipus.cn/");
-        assert_eq!(ucampus_official_url("classic").unwrap(), "https://u.unipus.cn/");
-        assert_eq!(ucampus_official_url("qr").unwrap(), "https://sso.unipus.cn/sso/login");
-        assert!(ucampus_official_url("https://evil.example/").is_err());
-        assert!(ucampus_official_url("../").is_err());
-    }
-
-    #[test]
-    fn ucampus_ipc_accepts_only_scoped_read_and_credential_operations() {
-        for operation in ["ucampus.session.info", "ucampus.session.clear"] {
-            assert!(validate(&json!({"id":"u","version":1,"operation":operation})).is_ok());
-        }
-        assert!(validate(&json!({"id":"u","version":1,"operation":"courses.list",
-            "platform":"ucampus"})).is_ok());
-        assert!(validate(&json!({"id":"u","version":1,
-            "operation":"ucampus.session.configure","configuration":{
-            "variant":"ai","catalog_url":"","cookie":"sid=test","authorization":"",
-            "annotator_token":"local-token","school_id":"8320"}})).is_ok());
-        assert!(validate(&json!({"id":"u","version":1,"operation":"ucampus.session.login",
-            "username":"student01","password":"example-password"})).is_ok());
-        assert!(validate(&json!({"id":"u","version":1,"operation":"ucampus.monitor.status"})).is_ok());
-        assert!(validate(&json!({"id":"u","version":1,"operation":"ucampus.monitor.tick"})).is_ok());
-        assert!(validate(&json!({"id":"u","version":1,"operation":"ucampus.monitor.configure",
-            "enabled":true,"course_id":"course-v2:abc+english+1","unit_id":"U1"})).is_ok());
-        assert!(validate(&json!({"id":"u","version":1,"operation":"ucampus.monitor.configure",
-            "enabled":false})).is_ok());
-        assert!(validate(&json!({"id":"u","version":1,"operation":"ucampus.monitor.configure",
-            "enabled":true,"course_id":"../leak","unit_id":"U1"})).is_err());
-        for invalid in [
-            json!({"id":"u","version":1,"operation":"ucampus.session.login",
-                "username":"","password":"secret"}),
-            json!({"id":"u","version":1,"operation":"ucampus.session.login",
-                "username":"student01","password":""}),
-            json!({"id":"u","version":1,"operation":"ucampus.session.login",
-                "username":"student01","password":"invalid\nheader"}),
-        ] {
-            assert!(validate(&invalid).is_err());
-        }
-
-        for config in [json!({}), json!({"variant":"ai","cookie":""}),
-            json!({"variant":"unknown","cookie":"sid=test"}),
-            json!({"variant":"ai","cookie":"bad\nheader"})] {
-            assert!(validate(&json!({"id":"u","version":1,
-                "operation":"ucampus.session.configure","configuration":config})).is_err());
-        }
-        assert!(validate(&json!({"id":"u","version":1,"operation":"ucampus.heartbeat.start",
-            "course_id":"123"})).is_err());
-    }
-
-    #[test]
-    fn ucampus_runtime_accepts_actual_plus_delimited_course_ids() {
-        let course = "course-v2:75b7546ea002b72+nhce_v4_rw_2+20230116";
-        // Identifiers in the real catalogue use '+' as a literal separator.
-        // Status/history must accept the same scope that read-only units accept.
+    fn validate_rejects_removed_operations_and_malformed_envelopes() {
         for operation in [
-            "ucampus.fabricated.status", "ucampus.fabricated.history",
+            "zhidao.qr.start", "zhidao.qr.status", "zhidao.qr.cancel", "zhidao.progress.sync",
+            "zhidao.mastery.auto.start", "zhidao.cookie.import", "zhidao.document.read",
+            "yuketang.course.detail", "yuketang.settings.get", "yuketang.scope.save",
+            "ucampus.session.info", "ucampus.fabricated.start", "ucampus.monitor.status",
+            // Assembled at runtime on purpose: the frontend guard scans this
+            // file's text for retired "questionbank.yanxi.<verb>" operations,
+            // and this rejection list must not look like one being reintroduced.
+            concat!("questionbank.", "yanxi.", "query"),
+            "videos.list", "xuexitong.automation.teleport",
         ] {
-            assert!(validate(&json!({
-                "id":"u", "version":1, "operation":operation, "course_id":course
-            })).is_ok(), "real UCampus course id rejected for {operation}");
+            assert!(validate(&request(operation, json!({}))).is_err(),
+                "removed operation accepted: {operation}");
         }
-        for operation in [
-            "ucampus.fabricated.start",
+        for envelope in [
+            json!({"id": "", "version": 1, "operation": "ping"}),
+            json!({"id": "r", "version": 2, "operation": "ping"}),
+            json!({"id": "r", "operation": "ping"}),
+            json!({"id": "a".repeat(129), "version": 1, "operation": "ping"}),
+            json!({"id": "r", "version": 1}),
+            json!({"id": "r", "version": 1, "operation": 42}),
         ] {
-            assert!(validate(&json!({
-                "id":"u", "version":1, "operation":operation,
-                "course_id":course, "unit_id":"6566792c100159e",
-                "pulses":6, "speed":1, "duration_seconds":600,
-                "heartbeat_interval":20, "instant_complete":false
-            })).is_ok(), "valid UCampus run parameters rejected for {operation}");
+            assert!(validate(&envelope).is_err(), "malformed envelope accepted: {envelope}");
         }
-        for operation in [
-            "ucampus.fabricated.pause", "ucampus.fabricated.resume", "ucampus.fabricated.stop"
+    }
+
+    #[test]
+    fn courses_list_is_xuexitong_only() {
+        assert!(validate(&request("courses.list", json!({"platform": "xuexitong"}))).is_ok());
+        for platform in ["zhidao", "yuketang", "ucampus", "", "XUEXITONG"] {
+            assert!(validate(&request("courses.list", json!({"platform": platform}))).is_err(),
+                "foreign platform accepted: {platform}");
+        }
+        assert!(validate(&request("courses.list", json!({}))).is_err());
+    }
+
+    #[test]
+    fn xuexitong_session_configure_bounds_the_cookie() {
+        assert!(validate(&request("xuexitong.session.configure",
+            json!({"cookie": "_uid=1; fid=2"}))).is_ok());
+        for cookie in vec![String::new(), "a".repeat(8193), "bad\nheader".into(), "bad\rheader".into()] {
+            assert!(validate(&request("xuexitong.session.configure", json!({"cookie": cookie}))).is_err(),
+                "invalid cookie accepted");
+        }
+        assert!(validate(&request("xuexitong.session.configure", json!({}))).is_err());
+        assert!(validate(&request("xuexitong.session.configure", json!({"cookie": 1}))).is_err());
+    }
+
+    #[test]
+    fn xuexitong_session_login_requires_a_bounded_phone_and_password() {
+        assert!(validate(&request("xuexitong.session.login",
+            json!({"phone": "16656080152", "password": "{{SECRET_cwyzqi27}}", "remember": false}))).is_ok());
+        assert!(validate(&request("xuexitong.session.login",
+            json!({"phone": "16656080152", "password": "{{SECRET_cwyzqi27}}", "remember": true, "force": true}))).is_ok());
+        for body in vec![
+            json!({"password": "pw"}),
+            json!({"phone": "16656080152"}),
+            json!({"phone": "1234", "password": "pw"}),
+            json!({"phone": "1".repeat(65), "password": "pw"}),
+            json!({"phone": "16656080152", "password": ""}),
+            json!({"phone": "16656080152", "password": "a".repeat(129)}),
+            json!({"phone": "16656080152\n", "password": "pw"}),
+            json!({"phone": "16656080152", "password": "pw\n"}),
+            json!({"phone": "16656080152", "password": "pw", "remember": "yes"}),
+            json!({"phone": 16656080152i64, "password": "pw"}),
         ] {
-            assert!(validate(&json!({
-                "id":"u", "version":1, "operation":operation,
-                "course_id":course, "run_id":"0123456789abcdef0123456789abcdef"
-            })).is_ok(), "valid UCampus lifecycle rejected for {operation}");
+            assert!(validate(&request("xuexitong.session.login", body)).is_err(),
+                "invalid login accepted");
         }
+    }
+
+    #[test]
+    fn chapter_reads_require_valid_course_and_chapter_identity() {
+        assert!(validate(&request("xuexitong.chapters.list", json!({"course_id": COURSE}))).is_ok());
+        assert!(validate(&request("xuexitong.chapter.tasks",
+            json!({"course_id": COURSE, "chapter_id": "300003"}))).is_ok());
+        assert!(validate(&request("xuexitong.chapter.tasks", json!({"course_id": COURSE}))).is_err());
+        for chapter in ["", "abc", "1234567890123456789012345", "../1", "1:2"] {
+            assert!(validate(&request("xuexitong.chapter.tasks",
+                json!({"course_id": COURSE, "chapter_id": chapter}))).is_err(),
+                "invalid chapter id accepted: {chapter}");
+        }
+        for course in ["", "1:2", "1:2:3:4", "a:b:c", "../etc", "1:2:1234567890123456789012345"] {
+            assert!(validate(&request("xuexitong.chapters.list", json!({"course_id": course}))).is_err(),
+                "invalid course id accepted: {course}");
+        }
+    }
+
+    #[test]
+    fn heartbeat_start_bounds_playback_arguments() {
+        assert!(validate(&request("xuexitong.heartbeat.start",
+            json!({"course_id": COURSE}))).is_ok());
+        assert!(validate(&request("xuexitong.heartbeat.start",
+            json!({"course_id": COURSE, "dtype": "Audio", "speed": 2.0, "jobs": 8, "settings": {}}))).is_ok());
         for bad in [
-            "course-v2:../../etc", "course-v2:abc%2Fdef", "course-v2:abc?x=y",
-            "course-v2:abc/def", "course-v2:abc#def",
+            json!({"course_id": "1:2"}),
+            json!({"course_id": COURSE, "dtype": "Text"}),
+            json!({"course_id": COURSE, "speed": 2.5}),
+            json!({"course_id": COURSE, "jobs": 9}),
+            json!({"course_id": COURSE, "settings": "fast"}),
         ] {
-            for operation in ["ucampus.fabricated.status"] {
-                assert!(validate(&json!({
-                    "id":"u", "version":1, "operation":operation, "course_id":bad
-                })).is_err());
-            }
+            let label = bad.to_string();
+            assert!(validate(&request("xuexitong.heartbeat.start", bad)).is_err(),
+                "invalid heartbeat start accepted: {label}");
         }
     }
 
     #[test]
-    fn ucampus_progress_reads_validate_resource_scope() {
-        assert!(validate(&json!({"id":"u","version":1,"operation":"ucampus.units.list",
-            "course_id":"course123"})).is_ok());
-        assert!(validate(&json!({"id":"u","version":1,"operation":"ucampus.unit.tasks",
-            "course_id":"course123","unit_id":"U-123"})).is_ok());
-        assert!(validate(&json!({"id":"u","version":1,"operation":"ucampus.units.list",
-            "course_id":"course-v2:real-course-id"})).is_ok());
-        // Real U校园AI IDs contain literal '+' separators.
-        let real_course = "course-v2:75b7546ea002b72+nhce_v4_rw_2+20230116";
-        assert!(validate(&json!({"id":"u","version":1,"operation":"ucampus.units.list",
-            "course_id":real_course})).is_ok());
-        assert!(validate(&json!({"id":"u","version":1,"operation":"ucampus.unit.tasks",
-            "course_id":real_course,"unit_id":"U1"})).is_ok());
-        assert!(validate(&json!({"id":"u","version":1,"operation":"ucampus.progress.verify",
-            "course_id":real_course,"unit_id":"U1"})).is_ok());
-        assert!(validate(&json!({"id":"u","version":1,"operation":"ucampus.progress.verify",
-            "course_id":"course-v2:real-course-id","unit_id":"U-123"})).is_ok());
-        assert!(validate(&json!({"id":"u","version":1,"operation":"ucampus.progress.verify",
-            "course_id":"course-v2:real-course-id"})).is_err());
-        assert!(validate(&json!({"id":"u","version":1,"operation":"ucampus.unit.tasks",
-            "course_id":"course-v2:real-course-id","unit_id":"U-123"})).is_ok());
-        for bad in [
-            json!({"id":"u","version":1,"operation":"ucampus.units.list",
-                "course_id":"../etc"}),
-            json!({"id":"u","version":1,"operation":"ucampus.unit.tasks",
-                "course_id":"course123","unit_id":"../other"}),
-            json!({"id":"u","version":1,"operation":"ucampus.unit.tasks",
-                "course_id":"course123"})
-        ] {
-            assert!(validate(&bad).is_err());
+    fn automation_start_selects_the_task_mode() {
+        for mode in ["all", "document", "quiz"] {
+            assert!(validate(&request("xuexitong.automation.start",
+                json!({"course_id": COURSE, "options": {"task_mode": mode}}))).is_ok(),
+                "task mode rejected: {mode}");
         }
-    }
-
-    #[test]
-    fn ucampus_socket_diagnostics_has_no_untrusted_parameters() {
-        assert!(validate(&json!({"id":"u","version":1,
-            "operation":"ucampus.socket.diagnose"})).is_ok());
-        assert!(validate(&json!({"id":"u","version":1,
-            "operation":"ucampus.socket.send","course_id":"C1"})).is_err());
-    }
-
-    #[test]
-    fn retired_ucampus_local_heartbeat_operations_are_rejected() {
-        for operation in [
-            "ucampus.heartbeat.capabilities", "ucampus.heartbeat.status",
-            "ucampus.heartbeat.start", "ucampus.heartbeat.pause",
-            "ucampus.heartbeat.resume", "ucampus.heartbeat.stop",
-        ] {
-            assert!(validate(&json!({
-                "id":"u", "version":1, "operation":operation,
-                "course_id":"course-v2:real-course-id", "unit_id":"u1",
-                "run_id":"0123456789abcdef0123456789abcdef", "pulses":5
-            })).is_err(), "retired UCampus IPC unexpectedly accepted: {operation}");
+        for mode in ["media", "video", "audio", "exercises"] {
+            assert!(validate(&request("xuexitong.automation.start",
+                json!({"course_id": COURSE, "options": {"task_mode": mode}}))).is_err(),
+                "removed task mode was accepted: {mode}");
         }
-    }
-
-    #[test]
-    fn ucampus_fabricated_operation_guard() {
-        assert!(validate(&json!({"id":"u","version":1,
-            "operation":"ucampus.fabricated.capabilities"})).is_ok());
-        assert!(validate(&json!({"id":"u","version":1,
-            "operation":"ucampus.fabricated.history","course_id":"course-v2:1"})).is_ok());
-        assert!(validate(&json!({"id":"u","version":1,
-            "operation":"ucampus.fabricated.history"})).is_err());
-        assert!(validate(&json!({"id":"u","version":1,
-            "operation":"ucampus.fabricated.start","course_id":"course-v2:1",
-            "unit_id":"u1","pulses":6,"speed":2,"duration_seconds":600,
-            "heartbeat_interval":20,"instant_complete":false})).is_ok());
-        assert!(validate(&json!({"id":"u","version":1,
-            "operation":"ucampus.fabricated.start","course_id":"c1",
-            "unit_id":"u1","speed":100})).is_err());
-        assert!(validate(&json!({"id":"u","version":1,
-            "operation":"ucampus.fabricated.start","course_id":"c1",
-            "unit_id":"u1","pulses":101})).is_err());
-        assert!(validate(&json!({"id":"u","version":1,
-            "operation":"ucampus.fabricated.pause","course_id":"c1"})).is_err());
-        assert!(validate(&json!({"id":"u","version":1,
-            "operation":"ucampus.fabricated.stop","course_id":"c1",
-            "run_id":"abcdef0123456789abcdef0123456789"})).is_ok());
     }
 
     #[test]
     fn xuexitong_controls_require_explicit_run_identity() {
-        for operation in ["xuexitong.heartbeat.pause", "xuexitong.heartbeat.resume",
-                          "xuexitong.heartbeat.stop"] {
-            let mut request = json!({"id":"xxt-control","version":1,"operation":operation});
-            assert!(validate(&request).is_err(), "unscoped control accepted: {operation}");
-            request["run_id"] = json!("abcdef0123456789");
-            assert!(validate(&request).is_ok(), "valid run id rejected: {operation}");
-            request["graceful"] = json!(true);
-            assert!(validate(&request).is_err(), "UI bypassed shutdown boundary: {operation}");
-            request.as_object_mut().unwrap().remove("graceful");
-            request["run_id"] = json!("old-run");
-            assert!(validate(&request).is_err(), "non-hex run accepted: {operation}");
-        }
-    }
-
-    #[test]
-    fn xuexitong_logs_require_bounded_count_and_valid_course_scope() {
-        let base = json!({"id":"xxt-log","version":1,
-            "operation":"xuexitong.heartbeat.logs","limit":30,
-            "course_id":"100001:200002:300003"});
-        assert!(validate(&base).is_ok());
-        let unscoped = json!({"id":"xxt-log","version":1,
-            "operation":"xuexitong.heartbeat.logs","limit":30});
-        assert!(validate(&unscoped).is_ok());
-        for invalid in [
-            json!({"id":"xxt-log","version":1,
-                "operation":"xuexitong.heartbeat.logs","limit":501}),
-            json!({"id":"xxt-log","version":1,
-                "operation":"xuexitong.heartbeat.logs","limit":-1}),
-            json!({"id":"xxt-log","version":1,
-                "operation":"xuexitong.heartbeat.logs","course_id":"../other"}),
-            json!({"id":"xxt-log","version":1,
-                "operation":"xuexitong.heartbeat.logs","course_id":null}),
-            json!({"id":"xxt-log","version":1,
-                "operation":"xuexitong.heartbeat.logs","course_id":"1:2"}),
+        for operation in [
+            "xuexitong.heartbeat.pause", "xuexitong.heartbeat.resume", "xuexitong.heartbeat.stop",
+            "xuexitong.automation.pause", "xuexitong.automation.resume", "xuexitong.automation.stop",
         ] {
-            assert!(validate(&invalid).is_err(), "invalid log query accepted: {invalid}");
+            assert!(validate(&request(operation, json!({}))).is_err(),
+                "unscoped control accepted: {operation}");
+            assert!(validate(&request(operation, json!({"run_id": "abcdef0123456789"}))).is_ok(),
+                "valid run id rejected: {operation}");
+            assert!(validate(&request(operation,
+                json!({"run_id": "abcdef0123456789", "graceful": true}))).is_err(),
+                "renderer bypassed shutdown boundary: {operation}");
+            assert!(validate(&request(operation, json!({"run_id": "old-run"}))).is_err(),
+                "non-hex run accepted: {operation}");
         }
     }
 
     #[test]
-    fn yuketang_course_detail_validates_course_and_bounded_progress_pages() {
-        let valid = json!({"id":"yp","version":1,"operation":"yuketang.course.detail",
-            "course_id":"123","offset":0,"limit":8});
-        assert!(validate(&valid).is_ok());
-        for bad in [
-            json!({"id":"yp","version":1,"operation":"yuketang.course.detail",
-                "course_id":"../123","offset":0,"limit":8}),
-            json!({"id":"yp","version":1,"operation":"yuketang.course.detail",
-                "course_id":"123","offset":5001,"limit":8}),
-            json!({"id":"yp","version":1,"operation":"yuketang.course.detail",
-                "course_id":"123","offset":0,"limit":13}),
-            json!({"id":"yp","version":1,"operation":"yuketang.course.detail",
-                "course_id":"123","offset":0,"limit":true})
-        ] {
-            assert!(validate(&bad).is_err());
-        }
-    }
-
-    #[test]
-    fn allows_zhidao_readonly_progress_operations() {
-        assert!(validate(&json!({"id":"a","version":1,"operation":"zhidao.progress.sync"})).is_ok());
-        assert!(validate(&json!({"id":"b","version":1,"operation":"zhidao.progress.verify","course_key":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})).is_ok());
-        assert!(validate(&json!({"id":"c","version":1,"operation":"zhidao.player.target","course_key":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"})).is_ok());
-        assert!(validate(&json!({"id":"d","version":1,"operation":"zhidao.player.settings.get"})).is_ok());
-        assert!(validate(&json!({"id":"e","version":1,"operation":"zhidao.diagnose"})).is_ok());
-        assert!(validate(&json!({"id":"f","version":1,"operation":"zhidao.session.clear"})).is_ok());
-        assert!(validate(&json!({"id":"g","version":1,"operation":"zhidao.cache.clear"})).is_ok());
-        assert!(validate(&json!({"id":"h","version":1,"operation":"zhidao.document.read","document_id":"privacy"})).is_ok());
-        assert!(validate(&json!({"id":"i","version":1,"operation":"zhidao.player.settings.save","settings":{}})).is_ok());
-        assert!(validate(&json!({"id":"j","version":1,"operation":"zhidao.course.detail","course_key":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"})).is_ok());
-        assert!(validate(&json!({"id":"k","version":1,"operation":"studyflow.consent.status"})).is_ok());
-        assert!(validate(&json!({"id":"l","version":1,"operation":"studyflow.consent.accept"})).is_ok());
-        assert!(validate(&json!({"id":"m","version":1,"operation":"zhidao.diagnose"})).is_ok());
-    }
-
-    #[test]
-    fn zhs_task_settings_ipc_accepts_global_or_valid_course_scopes() {
-        let key = "a".repeat(64);
-        for operation in ["zhidao.zhs.settings.get", "zhidao.zhs.settings.save"] {
-            let mut request = json!({"id":"zhs","version":1,"operation":operation});
-            if operation.ends_with(".save") { request["settings"] = json!({"speed":1.5}); }
-            assert!(validate(&request).is_ok(), "global ZHS settings denied: {operation}");
-            request["course_key"] = json!(key);
-            assert!(validate(&request).is_ok(), "course ZHS settings denied: {operation}");
-            for invalid in ["../invalid", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"] {
-                request["course_key"] = json!(invalid);
-                assert!(validate(&request).is_err(), "invalid scope accepted: {operation}");
+    fn log_reads_require_bounded_counts_and_course_scope() {
+        for operation in ["xuexitong.heartbeat.logs", "xuexitong.automation.logs"] {
+            assert!(validate(&request(operation, json!({"limit": 30}))).is_ok(), "{operation}");
+            assert!(validate(&request(operation, json!({}))).is_ok(), "{operation}");
+            assert!(validate(&request(operation,
+                json!({"limit": 500, "course_id": COURSE}))).is_ok(), "{operation}");
+            for limit in [json!(-1), json!(501), json!(true), json!("30"), json!(null)] {
+                assert!(validate(&request(operation, json!({"limit": limit}))).is_err(),
+                    "{operation} accepted limit {limit}");
+            }
+            for course in [json!("../other"), json!(null), json!("1:2"), json!(1)] {
+                assert!(validate(&request(operation,
+                    json!({"limit": 30, "course_id": course}))).is_err(),
+                    "{operation} accepted course {course}");
             }
         }
-        assert!(validate(&json!({"id":"zhs","version":1,
-            "operation":"zhidao.zhs.settings.save","course_key":key
-        })).is_err(), "settings payload is required");
+        // The heartbeat log reader has historically allowed a zero page floor;
+        // the automation log reader starts at one.
+        assert!(validate(&request("xuexitong.heartbeat.logs", json!({"limit": 0}))).is_ok());
+        assert!(validate(&request("xuexitong.automation.logs", json!({"limit": 0}))).is_err());
     }
 
     #[test]
-    fn rejects_malformed_zhidao_course_keys_at_tauri_boundary() {
-        for key in ["../invalid", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] {
-            assert!(validate(&json!({"id":"c","version":1,"operation":"zhidao.progress.verify","course_key":key})).is_err());
+    fn browser_open_only_allows_official_chaoxing_origins() {
+        for url in [
+            "https://chaoxing.com/",
+            "https://mooc1.chaoxing.com/visit/interaction",
+            "https://i.chaoxing.com/base",
+            "https://mooc1.chaoxing.com/mycourse/studentcourse?courseId=1",
+        ] {
+            assert!(validate(&request("xuexitong.browser.open", json!({"url": url}))).is_ok(),
+                "official url rejected: {url}");
+        }
+        for url in [
+            "http://mooc1.chaoxing.com/",
+            "https://evil.example/",
+            "https://chaoxing.com.evil.example/",
+            "https://evilchaoxing.com/",
+            "https://mooc1.chaoxing.com:8443/",
+            "https://user@mooc1.chaoxing.com/",
+            "https://mooc1.chaoxing.com@evil.example/",
+            "javascript:alert(1)",
+            "mooc1.chaoxing.com",
+            "https://mooc1.chaoxing.com/\nheader",
+        ] {
+            assert!(validate(&request("xuexitong.browser.open", json!({"url": url}))).is_err(),
+                "unsafe url accepted: {url}");
+        }
+        assert!(validate(&request("xuexitong.browser.open", json!({}))).is_err());
+        assert!(validate(&request("xuexitong.browser.open", json!({"url": 1}))).is_err());
+    }
+
+    #[test]
+    fn automation_start_bounds_options_and_course_identity() {
+        assert!(validate(&request("xuexitong.automation.start",
+            json!({"course_id": COURSE}))).is_ok());
+        for options in [
+            json!({"playback_speed": 1.0}), json!({"playback_speed": 4.0}),
+            json!({"quiz_mode": "off"}), json!({"quiz_mode": "assist"}), json!({"quiz_mode": "auto"}),
+        ] {
+            assert!(validate(&request("xuexitong.automation.start",
+                json!({"course_id": COURSE, "options": options}))).is_ok(),
+                "valid automation options rejected: {options}");
+        }
+        for options in [
+            json!({"playback_speed": 0.9}), json!({"playback_speed": 4.1}),
+            json!({"playback_speed": "fast"}), json!({"quiz_mode": "always"}), json!({"quiz_mode": true}),
+        ] {
+            assert!(validate(&request("xuexitong.automation.start",
+                json!({"course_id": COURSE, "options": options}))).is_err(),
+                "invalid automation options accepted: {options}");
+        }
+        assert!(validate(&request("xuexitong.automation.start", json!({}))).is_err());
+        assert!(validate(&request("xuexitong.automation.start", json!({"course_id": "1:2"}))).is_err());
+        assert!(validate(&request("xuexitong.automation.start", json!({"course_id": "../etc"}))).is_err());
+        assert!(validate(&request("xuexitong.automation.start",
+            json!({"course_id": COURSE, "chapter_id": "abc"}))).is_err());
+        assert!(validate(&request("xuexitong.automation.start",
+            json!({"course_id": COURSE, "chapter_id": "300003"}))).is_ok());
+        assert!(validate(&request("xuexitong.automation.start",
+            json!({"course_id": COURSE, "options": "fast"}))).is_err());
+        // A flattened request is held to the same bounds.
+        assert!(validate(&request("xuexitong.automation.start",
+            json!({"course_id": COURSE, "playback_speed": 1.5}))).is_ok());
+        assert!(validate(&request("xuexitong.automation.start",
+            json!({"course_id": COURSE, "playback_speed": 9}))).is_err());
+    }
+
+    #[test]
+    fn settings_writes_are_shape_checked() {
+        assert!(validate(&request("xuexitong.settings.save", json!({"settings":
+            {"playback_speed": 1.5, "concurrency": 2, "skip_completed": true, "verify_after_run": false}}))).is_ok());
+        assert!(validate(&request("xuexitong.settings.save", json!({"settings":
+            {"playback_speed": 1.5, "concurrency": 8, "skip_completed": true, "verify_after_run": false}}))).is_ok());
+        for settings in [
+            json!({"playback_speed": 2.5, "concurrency": 2, "skip_completed": true, "verify_after_run": false}),
+            json!({"playback_speed": 1.0, "concurrency": 9, "skip_completed": true, "verify_after_run": false}),
+            json!({"playback_speed": 1.0, "concurrency": 1, "skip_completed": "yes", "verify_after_run": false}),
+            json!({"playback_speed": 1.0, "concurrency": 1, "skip_completed": true}),
+        ] {
+            assert!(validate(&request("xuexitong.settings.save", json!({"settings": settings}))).is_err(),
+                "invalid settings accepted: {settings}");
+        }
+        // AI settings are type and size checked without pinning a key schema.
+        assert!(validate(&request("xuexitong.ai.settings.save", json!({"settings":
+            {"provider": "deepseek", "model": "deepseek-chat", "enabled": true, "temperature": 0.2}}))).is_ok());
+        for settings in [
+            json!(null), json!("deepseek"), json!({}), json!({"api_key": "a\nb"}),
+            json!({"api_key": "a".repeat(2049)}), json!({"bad key": 1}), json!({"api_key": ["x"]}),
+        ] {
+            assert!(validate(&request("xuexitong.ai.settings.save", json!({"settings": settings}))).is_err(),
+                "invalid ai settings accepted: {settings}");
+        }
+        // Multi-provider: the one nested array the service now needs.
+        let provider = json!({
+            "id": "deepseek", "label": "DeepSeek", "base_url": "https://api.deepseek.com",
+            "protocol": "openai", "models": ["deepseek-flash", "deepseek-v4-pro"], "api_key": "sk-x"
+        });
+        assert!(validate(&request("xuexitong.ai.settings.save", json!({"settings": {
+            "enabled": true, "provider_id": "deepseek", "model": "deepseek-flash",
+            "providers": [provider]
+        }}))).is_ok());
+        assert!(validate(&request("xuexitong.ai.settings.save", json!({"settings": {
+            "enabled": false, "providers": []
+        }}))).is_ok());
+        for settings in [
+            // too many providers
+            json!({"providers": vec![provider.clone(); 17]}),
+            // a provider entry that is not an object
+            json!({"providers": ["deepseek"]}),
+            // nested object inside a provider entry
+            json!({"providers": [{"id": "deepseek", "nested": {"a": 1}}]}),
+            // unbounded model list
+            json!({"providers": [{"id": "p", "models": vec!["m"; 21]}]}),
+            // control characters still refused inside a nested string
+            json!({"providers": [{"id": "p", "label": "a\nb"}]}),
+            // arrays are only allowed under the providers key
+            json!({"models": ["m"]}),
+        ] {
+            assert!(validate(&request("xuexitong.ai.settings.save", json!({"settings": settings}))).is_err(),
+                "invalid multi-provider settings accepted: {settings}");
         }
     }
 
     #[test]
-    fn classroom_scope_operations_cannot_replace_credentials() {
-        assert!(validate(&json!({"id":"scope","version":1,"operation":"yuketang.scope.get"})).is_ok());
-        let mut request=json!({"id":"scope","version":1,"operation":"yuketang.scope.save","scope":{"classroom_id":"11","university_id":"22"}});
-        assert!(validate(&request).is_ok());
-        request["scope"]["sign"]=json!("");
-        assert!(validate(&request).is_ok());
-        request["scope"]["session_id"]=json!("replacement");
-        assert!(validate(&request).is_err());
-        request["scope"].as_object_mut().unwrap().remove("session_id");
-        request["scope"]["classroom_id"]=json!("../invalid");
-        assert!(validate(&request).is_err());
+    fn ai_model_catalogue_only_accepts_a_bounded_provider_source() {
+        let op = "xuexitong.ai.models.list";
+        assert!(validate(&request(op, json!({"provider": {
+            "id": "custom", "base_url": "https://api.example.com/v1", "protocol": "openai", "api_key": "draft-key"
+        }}))).is_ok());
+        for provider in [json!({"base_url": "https://api.example.com"}),
+            json!({"id": "custom", "base_url": "https://api.example.com", "api_key": {}}),
+            json!({"id": "custom", "base_url": "https://api.example.com", "api_key": "bad\nkey"}),
+            json!({"id": "custom", "base_url": "https://api.example.com", "extra": true})] {
+            assert!(validate(&request(op, json!({"provider": provider}))).is_err());
+        }
+        assert!(!needs_persistent_sidecar(op));
+    }
+
+    #[test]
+    fn questionbank_token_operations_validate_identifiers() {
+        assert!(validate(&request("questionbank.providers", json!({}))).is_ok());
+        assert!(validate(&request("questionbank.tokens.list", json!({}))).is_ok());
+        assert!(validate(&request("questionbank.tokens.add", json!({"provider_id": "siliconflow",
+            "label": "主令牌", "token": "sk-abcdefgh12345"}))).is_ok());
+        for bad in [
+            json!({"provider_id": "../etc", "label": "主令牌", "token": "sk-abcdefgh12345"}),
+            json!({"provider_id": "siliconflow", "label": "  ", "token": "sk-abcdefgh12345"}),
+            json!({"provider_id": "siliconflow", "label": "主令牌", "token": "short"}),
+            json!({"provider_id": "siliconflow", "label": "主令牌", "token": "sk abc"}),
+        ] {
+            let label = bad.to_string();
+            assert!(validate(&request("questionbank.tokens.add", bad)).is_err(),
+                "invalid token add accepted: {label}");
+        }
+        assert!(validate(&request("questionbank.tokens.import", json!({"provider_id": "siliconflow",
+            "lines": "label,sk-abcdefgh12345"}))).is_ok());
+        assert!(validate(&request("questionbank.tokens.import",
+            json!({"provider_id": "siliconflow", "lines": "   "}))).is_err());
+        assert!(validate(&request("questionbank.tokens.rotation",
+            json!({"provider_id": "siliconflow", "mode": "fixed"}))).is_ok());
+        assert!(validate(&request("questionbank.tokens.rotation",
+            json!({"provider_id": "siliconflow", "mode": "random"}))).is_err());
+        for operation in ["questionbank.tokens.check", "questionbank.tokens.select", "questionbank.tokens.remove"] {
+            assert!(validate(&request(operation, json!({"token_id": TOKEN}))).is_ok(), "{operation}");
+            assert!(validate(&request(operation, json!({"token_id": "short"}))).is_err(), "{operation}");
+            assert!(validate(&request(operation,
+                json!({"token_id": "zzzz456789abcdef0123456789abcdef"}))).is_err(), "{operation}");
+        }
+        assert!(validate(&request("questionbank.tokens.check",
+            json!({"token_id": TOKEN, "include_quota": true}))).is_ok());
+        assert!(validate(&request("questionbank.tokens.check",
+            json!({"token_id": TOKEN, "include_quota": "yes"}))).is_err());
+    }
+
+    #[test]
+    fn update_operations_validate_versions_and_settings() {
+        assert!(validate(&request("updates.settings.get", json!({}))).is_ok());
+        assert!(validate(&request("updates.latest", json!({}))).is_ok());
+        assert!(validate(&request("updates.sources", json!({}))).is_ok());
+        assert!(validate(&request("updates.settings.save",
+            json!({"settings": {"channel": "beta", "mode": "download"}}))).is_ok());
+        for channel in ["nightly", "", "STABLE"] {
+            assert!(validate(&request("updates.settings.save",
+                json!({"settings": {"channel": channel, "mode": "notify"}}))).is_err(),
+                "invalid channel accepted: {channel}");
+        }
+        assert!(validate(&request("updates.check", json!({}))).is_err());
+        assert!(validate(&request("updates.check", json!({"current_version": ""}))).is_err());
+        assert!(validate(&request("updates.check", json!({"current_version": "1.0.0"}))).is_ok());
+        assert!(validate(&request("updates.download", json!({"current_version": "1.0.0"}))).is_err());
+        assert!(validate(&request("updates.download",
+            json!({"current_version": "1.0.0", "release_version": "1.0.1"}))).is_ok());
+        assert!(validate(&request("updates.changelog", json!({"current_version": "1.0.0"}))).is_err());
+        assert!(validate(&request("updates.changelog",
+            json!({"current_version": "1.0.0", "history": false}))).is_ok());
+        assert!(validate(&request("updates.changelog",
+            json!({"current_version": "1.0.0", "history": false, "previous_version": "0.9.0"}))).is_ok());
+        assert!(validate(&request("updates.changelog",
+            json!({"current_version": "1.0.0", "history": false, "previous_version": ""}))).is_err());
+    }
+
+    #[test]
+    fn qr_attempt_ids_are_required_and_strictly_scoped() {
+        assert!(validate(&request("xuexitong.session.qr.start", json!({}))).is_ok());
+        for operation in ["xuexitong.session.qr.poll", "xuexitong.session.qr.cancel"] {
+            assert!(validate(&request(operation, json!({}))).is_err());
+            assert!(validate(&request(operation, json!({"attempt_id": "00112233445566778899aabbccddeeff"}))).is_ok());
+            assert!(validate(&request(operation, json!({"attempt_id": "00112233445566778899AABBCCDDEEFF"}))).is_err());
+            assert!(needs_persistent_sidecar(operation));
+        }
+        assert!(validate(&request("xuexitong.session.qr.shutdown", json!({}))).is_err());
+    }
+
+    #[test]
+    fn stateful_operations_share_the_persistent_sidecar() {
+        for operation in [
+            "xuexitong.heartbeat.start", "xuexitong.heartbeat.status", "xuexitong.heartbeat.logs",
+            "xuexitong.heartbeat.pause", "xuexitong.heartbeat.stop",
+            "xuexitong.browser.status", "xuexitong.browser.launch", "xuexitong.browser.open",
+            "xuexitong.browser.close",
+            "xuexitong.automation.start", "xuexitong.automation.status", "xuexitong.automation.logs",
+            "xuexitong.automation.stop",
+            "xuexitong.session.configure", "xuexitong.session.clear",
+        ] {
+            assert!(needs_persistent_sidecar(operation),
+                "stateful operation routed one-shot: {operation}");
+        }
+        for operation in [
+            "ping", "courses.list", "updates.check", "questionbank.providers",
+            "xuexitong.chapters.list", "xuexitong.chapter.tasks", "xuexitong.settings.get",
+            "xuexitong.settings.save", "xuexitong.ai.settings.get", "xuexitong.ai.settings.save",
+        ] {
+            assert!(!needs_persistent_sidecar(operation),
+                "read-only operation pinned to the shared process: {operation}");
+        }
     }
 }

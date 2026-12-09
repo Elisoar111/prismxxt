@@ -44,7 +44,7 @@ test("runtime shows real active and queued counts without equating local time to
     assert.match(json,/排队章节/);
     assert.match(json,/排队任务/);
     assert.match(json,/本地计时（非平台进度）/);
-    assert.match(json,/学习通返回状态/);
+    assert.match(json,/某平台返回状态/);
     assert.match(json,/未确认完成/);
     assert.match(json,/已确认完成/);
     assert.match(json,/排队中/);

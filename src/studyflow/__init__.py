@@ -1,2 +1,2 @@
-"""学序 StudyFlow：统一学习助手。"""
-__version__ = "0.1.1rc68"
+"""prismxxt：统一学习助手。"""
+__version__ = "1.0.0rc001"

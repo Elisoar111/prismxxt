@@ -1,4 +1,4 @@
-# Download the immediately previous official StudyFlow RC installer and
+# Download the immediately previous official prismxxt RC installer and
 # verify GitHub's published SHA-256 before the upgrade smoke. No user data.
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -13,8 +13,8 @@ $number = [int]$versionMatch.Groups[2].Value
 if ($number -lt 2) { throw 'No preceding RC available for upgrade validation' }
 $previousVersion = "$prefix$($number - 1)"
 $previousTag = "v$previousVersion"
-$expectedAsset = "StudyFlow_$($previousVersion)_x64-setup.exe"
-$releaseRepo = '07xh/StudyFlow'
+$expectedAsset = "prismxxt_$($previousVersion)_x64-setup.exe"
+$releaseRepo = 'Elisoar111/prismxxt'
 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
     throw 'GitHub CLI is required to download the official previous installer'
 }
@@ -32,7 +32,7 @@ if ($asset.browser_download_url -cne $expectedUrl -or
     $asset.digest -cnotmatch '^sha256:[a-fA-F0-9]{64}$') {
     throw 'Previous release asset metadata or SHA-256 digest is invalid'
 }
-$destination = Join-Path $env:RUNNER_TEMP ('StudyFlowPrevious-' + [guid]::NewGuid().ToString('N'))
+$destination = Join-Path $env:RUNNER_TEMP ('prismxxtPrevious-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $destination -Force | Out-Null
 gh release download $previousTag --repo $releaseRepo --pattern $expectedAsset --dir $destination
 if ($LASTEXITCODE -ne 0) { throw "Official previous installer download failed: $previousTag" }

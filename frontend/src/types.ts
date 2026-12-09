@@ -1,4 +1,4 @@
-export type Platform = "zhidao" | "yuketang" | "xuexitong" | "ucampus";
+export type Platform = "xuexitong";
 export type ConnectionStatus = "not_connected" | "connecting" | "connected" | "error";
 
 /** Explicitly sourced evidence; never infer completion from a local playback counter. */
@@ -15,6 +15,8 @@ export interface Course {
   verified_at?: string | null;
   session_marker?: string | null;
   progress_metric?: "official_ai_schedule" | "knowledge_point_full" | "completed_videos" | null;
+  /** Server-returned cover image; absent when the platform gave none. */
+  cover_url?: string;
 }
 export interface PlatformState {
   platform: Platform;

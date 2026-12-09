@@ -1,4 +1,4 @@
-## 学序 StudyFlow v0.1.1-rc.68
+## prismxxt StudyFlow v0.1.1-rc.68
 
 - 知到登录：统一首次用户目录及 SDK 初始化，不依赖旧 ZHSDesktop 安装。
 - Cookie 登录：改为内置 Python SDK 验证候选会话，确认后原子保存，不再依赖 PowerShell 中转或课程接口。认证失败保留原会话。

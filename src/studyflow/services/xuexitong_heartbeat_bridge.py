@@ -17,6 +17,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from studyflow.core import paths as app_paths
 from studyflow.platforms.xuexitong.service import (
     OPERATIONS,
     XuexitongHeartbeatService,
@@ -28,12 +29,8 @@ _ENVELOPE_KEYS = frozenset({"id", "version", "operation"})
 
 
 def state_path() -> str:
-    """与 settings.py 一致落在 %LOCALAPPDATA%/StudyFlow，跨进程重启可恢复。"""
-    base = Path(
-        os.environ.get("LOCALAPPDATA")
-        or (Path.home() / "AppData" / "Local")
-    )
-    return str(base / "StudyFlow" / "xuexitong-heartbeat-state-v2.json")
+    """与 settings.py 落在同一个数据目录，跨进程重启可恢复。"""
+    return str(app_paths.data_root() / "xuexitong-heartbeat-state-v2.json")
 
 
 def get_service() -> XuexitongHeartbeatService:

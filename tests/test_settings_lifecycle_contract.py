@@ -2,7 +2,7 @@
 
 This verifies save -> fresh read -> a *new sidecar process* reading the same
 user-scoped files. It does NOT claim to exercise a Windows GUI close/reopen,
-a genuine studyflow.exe restart, or platform playback/learning acceptance.
+a genuine prismxxt.exe restart, or platform playback/learning acceptance.
 Those remain separate release gates; see docs/SETTINGS_LIFECYCLE_ACCEPTANCE.md.
 No platform account, course, heartbeat or network operation is invoked.
 """
@@ -22,56 +22,6 @@ from studyflow.services import bridge
 # Each platform field must have an example different from the initial default.
 # Adding a persisted field without adding a case is an intentional test failure.
 CASES = [
-    (
-        "official",
-        "zhidao.player.settings",
-        {},
-        {
-            "speed": "2",
-            "allowMinimize": False,
-            "autoStart": False,
-            "autoNext": False,
-            "mode": "zhs-original",
-        },
-        ("speed", "9"),
-    ),
-    (
-        "zhs",
-        "zhidao.zhs.settings",
-        {"course_key": "a" * 64},
-        {
-            "speed": 1.25,
-            "speed_cap": 1.75,
-            "limit_minutes": 37,
-            "learn_optional": True,
-            "max_videos": 7,
-            "stop_on_error": True,
-            "concurrency": 3,
-            "parallel_mode": "resources",
-            "completion_threshold": 80,
-        },
-        ("concurrency", 99),
-    ),
-    (
-        "rain-classroom",
-        "yuketang.settings",
-        {},
-        {
-            "video_speed": 1.75,
-            "heartbeat_interval": 9,
-            "max_concurrent_videos": 5,
-            "completion_threshold": 85,
-            "skip_completed": False,
-            "use_concurrent": False,
-            "test_mode": True,
-            "test_video_count": 8,
-            "auto_richtext": True,
-            "debug": True,
-            "richtext_stay_seconds": 9,
-            "richtext_skip_delay": 2.25,
-        },
-        ("max_concurrent_videos", 99),
-    ),
     (
         "xuexitong",
         "xuexitong.settings",
@@ -128,9 +78,8 @@ def _read_in_new_sidecar_process(operation: str, scope: dict) -> dict:
 def test_each_persisted_parameter_survives_save_reopen_and_fresh_process(
     tmp_path, monkeypatch, name, prefix, scope, changes, invalid,
 ):
-    # Keep tests entirely outside real user settings and original ZHS data.
+    # Keep tests entirely outside real user settings.
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
-    monkeypatch.setenv("YKT_HOME", str(tmp_path / "yuketang"))
 
     original_response = _dispatch(prefix + ".get", scope)
     assert original_response["ok"], original_response
@@ -166,3 +115,12 @@ def test_each_persisted_parameter_survives_save_reopen_and_fresh_process(
     assert reread["ok"]
     _assert_fields(reread["data"], current)
     _assert_fields(_read_in_new_sidecar_process(prefix + ".get", scope), current)
+
+
+def test_retired_platform_settings_operations_stay_removed(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
+    for operation in ("zhidao.player.settings.get", "zhidao.zhs.settings.get",
+                      "yuketang.settings.get", "ucampus.settings.get"):
+        result = _dispatch(operation, {})
+        assert result == {"id": "settings-contract", "ok": False,
+                          "error": "UNKNOWN_OPERATION"}, result

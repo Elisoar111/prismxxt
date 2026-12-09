@@ -4,7 +4,7 @@
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
   <meta name="theme-color" content="#101722"/>
-  <title>学序 StudyFlow</title>
+  <title>prismxxt</title>
   <!-- External bootstrap script is allowed by the Tauri CSP (script-src 'self'). -->
   <script src="/studyflow-startup.js"></script>
   <style>
@@ -35,6 +35,59 @@
       --sf-splash-border: rgba(32, 70, 108, .13);
       --sf-splash-orb-a: rgba(55, 139, 227, .16);
       --sf-splash-orb-b: rgba(26, 174, 146, .12);
+    }
+    html[data-sf-skin="liquid-glass"] body { background: #060c12; }
+    html[data-sf-skin="liquid-glass"][data-studyflow-startup-theme="light"] body { background: #eef5f1; }
+    html[data-sf-skin="liquid-glass"] #studyflow-startup {
+      --sf-splash-ink: #f2f7f8;
+      --sf-splash-muted: rgba(219, 236, 241, .66);
+      --sf-splash-border: rgba(255, 255, 255, .22);
+      --sf-splash-orb-a: color-mix(in srgb, var(--sf-user-accent, #26e6a0) 24%, transparent);
+      --sf-splash-orb-b: rgba(74, 126, 255, .18);
+      background:
+        linear-gradient(112deg, transparent 20%, rgba(112, 196, 220, .10) 36%, rgba(146, 190, 255, .06) 49%, transparent 62%),
+        radial-gradient(48vw 48vw at 85% 4%, rgba(52, 112, 168, .30), transparent 68%),
+        radial-gradient(44vw 44vw at 2% 10%, rgba(30, 124, 118, .20), transparent 70%),
+        radial-gradient(50vw 50vw at 55% 108%, rgba(128, 106, 214, .12), transparent 72%),
+        linear-gradient(138deg, #0a1018, #070c12 58%, #05090e);
+    }
+    html[data-sf-skin="liquid-glass"][data-studyflow-startup-theme="light"] #studyflow-startup {
+      --sf-splash-ink: #13221c;
+      --sf-splash-muted: rgba(31, 62, 49, .62);
+      --sf-splash-border: rgba(255, 255, 255, .75);
+      --sf-splash-orb-a: color-mix(in srgb, var(--sf-user-accent, #0fbd7f) 18%, transparent);
+      --sf-splash-orb-b: rgba(86, 132, 255, .15);
+      background:
+        linear-gradient(112deg, transparent 20%, rgba(255, 255, 255, .32) 36%, rgba(180, 215, 245, .18) 49%, transparent 62%),
+        radial-gradient(48vw 48vw at 85% 4%, rgba(140, 205, 235, .34), transparent 68%),
+        radial-gradient(44vw 44vw at 2% 10%, rgba(150, 225, 200, .26), transparent 70%),
+        radial-gradient(50vw 50vw at 55% 108%, rgba(220, 190, 240, .18), transparent 72%),
+        linear-gradient(138deg, #f4f8fa, #edf4f6 58%, #f6f9f5);
+    }
+    html[data-sf-skin="liquid-glass"] #studyflow-startup .sf-startup__mark {
+      background:
+        linear-gradient(140deg, rgba(255, 255, 255, .20), rgba(255, 255, 255, .04)),
+        linear-gradient(145deg, rgba(38, 230, 160, .18), rgba(74, 126, 255, .12));
+      border-color: rgba(255, 255, 255, .34);
+      box-shadow: 0 22px 60px rgba(0, 0, 0, .34), inset 0 1px 0 rgba(255, 255, 255, .42);
+      backdrop-filter: blur(18px) saturate(1.5);
+    }
+    html[data-sf-skin="liquid-glass"][data-studyflow-startup-theme="light"] #studyflow-startup .sf-startup__mark {
+      border-color: rgba(255, 255, 255, .9);
+      box-shadow: 0 18px 48px rgba(24, 60, 45, .16), inset 0 1px 0 rgba(255, 255, 255, .95);
+    }
+    html[data-sf-wallpaper="custom"] #studyflow-startup {
+      background-image:
+        linear-gradient(138deg, rgba(4, 9, 14, .46), rgba(4, 9, 14, .62)),
+        var(--sf-wallpaper-image);
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
+    }
+    html[data-sf-wallpaper="custom"][data-studyflow-startup-theme="light"] #studyflow-startup {
+      background-image:
+        linear-gradient(138deg, rgba(238, 246, 241, .46), rgba(238, 246, 241, .62)),
+        var(--sf-wallpaper-image);
     }
     #studyflow-startup.sf-startup--leaving { opacity: 0; pointer-events: none; }
     #studyflow-startup .sf-startup__orb {
@@ -121,7 +174,7 @@
 <body>
   <div id="root"></div>
   <!-- Outside #root: React can mount without replacing the prepainted splash. -->
-  <div id="studyflow-startup" role="status" aria-label="学序正在启动">
+  <div id="studyflow-startup" role="status" aria-label="prismxxt正在启动">
     <div class="sf-startup__orb sf-startup__orb--a" aria-hidden="true"></div>
     <div class="sf-startup__orb sf-startup__orb--b" aria-hidden="true"></div>
     <div class="sf-startup__content">
@@ -131,13 +184,13 @@
           <path d="M16 23c4.8-.3 8.5.4 11.5 2.2M37 25.2c3-1.8 6.7-2.5 11.5-2.2M16 32c4.8-.3 8.5.4 11.5 2.2M37 34.2c3-1.8 6.7-2.5 11.5-2.2" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".64"/>
         </svg>
       </div>
-      <h1 class="sf-startup__title">学序</h1>
-      <p class="sf-startup__subtitle">StudyFlow · 让学习井然有序</p>
+      <h1 class="sf-startup__title">prismxxt</h1>
+      <p class="sf-startup__subtitle">prismxxt · 让学习井然有序</p>
       <div class="sf-startup__status">
         <span class="sf-startup__spinner" aria-hidden="true"></span>
         <span id="studyflow-startup-message">正在打开学习空间…</span>
       </div>
-      <button id="studyflow-startup-skip" class="sf-startup__skip" type="button">进入学序</button>
+      <button id="studyflow-startup-skip" class="sf-startup__skip" type="button">进入prismxxt</button>
     </div>
   </div>
   <script type="module" src="/src/main.tsx"></script>

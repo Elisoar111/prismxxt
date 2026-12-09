@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "学序 StudyFlow",
-  "version": "0.1.1-rc.68",
-  "identifier": "app.studyflow.desktop",
+  "productName": "prismxxt",
+  "version": "1.0.0-rc001",
+  "identifier": "app.prismxxt.desktop",
   "build": {
     "beforeDevCommand": "npm --prefix frontend run dev -- --host 127.0.0.1",
     "beforeBuildCommand": "npm --prefix frontend run build",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "统一学习助手 · 学序",
+        "title": "prismxxt",
         "width": 1150,
         "height": 780,
         "minWidth": 720,
@@ -22,11 +22,11 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:"
     }
   },
   "bundle": {
-    "active": true,
+    "active": false,
     "targets": [
       "nsis"
     ],
@@ -36,10 +36,7 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../packaging/sidecar/studyflow-bridge.exe": "bin/studyflow-bridge.exe",
-      "../legacy/zhidao/Official-Player.ps1": "legacy/zhidao/Official-Player.ps1",
-      "../legacy/zhidao/Official-MediaController.js": "legacy/zhidao/Official-MediaController.js",
-      "../legacy/zhidao/Install-WebView2.ps1": "legacy/zhidao/Install-WebView2.ps1",
+      "../packaging/sidecar/studyflow-bridge": "bin/studyflow-bridge",
       "../legacy/zhidao/使用条款与第三方声明.txt": "legal/使用条款与第三方声明.txt",
       "../legacy/zhidao/隐私政策与数据说明.txt": "legal/隐私政策与数据说明.txt",
       "../legacy/zhidao/StudyFlow-隐私补充说明.txt": "legal/StudyFlow-隐私补充说明.txt",

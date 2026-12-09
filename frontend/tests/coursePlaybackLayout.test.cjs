@@ -8,19 +8,36 @@ test("course detail opens on playback controls without a fold gate",()=>{
   const app=read("App.tsx");
   const part=app.slice(app.indexOf("const renderCourseWorkspace="),app.indexOf("const activeSelectedCourse="));
   assert.match(part,/aria-label=\{course\.title\+" · 课程工作台"\}/);
-  assert.match(part,/<section className="sf-course-playback-stage" aria-label=\{catalogOnly\?"任务模块状态":"播放控制"\}>/);
+  assert.match(part,/<section className="sf-course-playback-stage" aria-label="任务模块状态">/);
   assert.doesNotMatch(part,/id=\{scope\+"runtime"\}/,"running player must not be hidden behind a fold");
-  assert.match(part,/view="player"[^>]*detailMode/,"Rain Classroom platform options should not repeat in the course player");
-  assert.match(part,/title="课程章节与资源" defaultExpanded=\{true\}/);
-  assert.match(part,/<SettingsDialog open=\{courseLogsOpen\}/);
+  assert.match(part,/<XuexitongHeartbeatPanel\b/);
+  assert.match(part,/本地心跳（无浏览器）/);
+  assert.match(part,/<XuexitongAutomationPanel course=\{course\} desktop=\{desktop\}/);
+  assert.match(part,/className="sf-course-catalog"/);
+  assert.match(part,/title="课程章节与资源"/);
+  assert.match(part,/<XuexitongCourseDetailPanel key=\{"xuexitong-catalog:"\+course\.course_id\}/);
+  assert.doesNotMatch(part,/sf-course-run-log/,"run log is rendered inside the automation panel");
 });
 
-test("platform-wide Rain Classroom executor is not presented as a selected-course player",()=>{
+test("local heartbeat and browser automation share one run card",()=>{
   const app=read("App.tsx");
   const part=app.slice(app.indexOf("const renderCourseWorkspace="),app.indexOf("const activeSelectedCourse="));
-  assert.match(part,/当前课堂范围可能包含其他课程/);
-  assert.match(part,/当前范围与「\{course.title\}」不一定相同/);
-  assert.match(part,/openPlatformSettings\(course\.platform,"parameters"\)/);
+  assert.doesNotMatch(part,/sf-course-run-switch/);
+  assert.doesNotMatch(part,/courseRunMode/);
+  assert.doesNotMatch(part,/id=\{scope\+"run-local"\}/);
+  assert.match(part,/id=\{scope\+"run-heartbeat"\}/);
+  assert.match(part,/className="sf-course-run-panel" id=\{scope\+"run-browser"\}/);
+  assert.match(read("ui/foundation.css"),/\.sf-course-run-panel\+\.sf-course-run-panel\{/);
+  assert.doesNotMatch(part,/浏览器自动化（高级）/,"browser automation must not sit in a separate fold");
+});
+
+test("course toolbar keeps only the chapter toggle; logs live at the bottom",()=>{
+  const app=read("App.tsx");
+  const part=app.slice(app.indexOf("const renderCourseWorkspace="),app.indexOf("const activeSelectedCourse="));
+  const catalog=part.indexOf("sf-course-catalog-action");
+  assert.ok(catalog>0);
+  assert.doesNotMatch(part,/sf-course-logs-action/);
+  assert.doesNotMatch(part,/sf-course-settings-action/);
 });
 
 test("platform management toolbar is hidden only while viewing a selected course",()=>{

@@ -1,4 +1,6 @@
-# 学序心跳任务管理可靠性修复（2026-11-15）
+> **已归档（2026-12-04）：本文描述的是旧平台的 `legacy_start` / `legacy_status` / `legacy_stop` 心跳任务，这些操作与平台均已从代码中删除。** 当前学习通心跳见 [学习通本机心跳](XUEXITONG_LOCAL_HEARTBEAT.md) 与 [本地 IPC 契约](IPC_CONTRACT.md)；本文仅作历史记录保留。
+
+# prismxxt心跳任务管理可靠性修复（2026-11-15）
 
 ## 范围
 

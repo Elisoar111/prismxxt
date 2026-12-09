@@ -16,7 +16,7 @@ class UpdaterTests(unittest.TestCase):
 
     def test_reject_invalid_checksum(self):
         with self.assertRaises(ValueError):
-            verified_download("https://github.com/07xh/StudyFlow/releases/download/v1/app.exe", "invalid", Path("bad.exe"))
+            verified_download("https://github.com/Elisoar111/prismxxt/releases/download/v1/app.exe", "invalid", Path("bad.exe"))
 
 
 if __name__ == "__main__":

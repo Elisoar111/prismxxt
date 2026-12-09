@@ -9,10 +9,19 @@ export type XuexitongChapter = {
   title: string;
   completed: boolean;
   locked: boolean;
+  unit?: string;
 };
+/** Display names for the task kinds the catalog and the run status can return.
+ *  练习 (practice) is its own kind: the platform serves it through the same work module
+ *  as a 章节测验, so only this label keeps the task list honest. */
+export const TASK_KIND_LABELS:Record<string,string>={
+  video:"视频",audio:"音频",document:"文档",workid:"章节测验",practice:"练习",
+  read:"阅读",live:"直播",flash:"交互课件"
+};
+
 export type ChapterFilter = "all" | "pending" | "completed" | "locked";
 export type TaskFilter = "all" | "video" | "audio" | "document" |
-  "workid" | "read" | "live" | "flash" | "other";
+  "workid" | "practice" | "read" | "live" | "flash" | "other";
 export type CompletionFilter = "all" | "pending" | "completed" | "unknown";
 
 function includesSearch(value:string, query:string):boolean {
@@ -41,7 +50,7 @@ export function filterXuexitongTasks(
   tasks:readonly XuexitongTaskItem[],query:string,kind:TaskFilter,
   completion:CompletionFilter
 ):XuexitongTaskItem[] {
-  const known = new Set(["video","audio","document","workid","read","live","flash"]);
+  const known = new Set(["video","audio","document","workid","practice","read","live","flash"]);
   return tasks.filter(task=>
     (includesSearch(task.title,query)||includesSearch(task.id,query)) &&
     (kind==="all" || (kind==="other"?!known.has(task.type):task.type===kind)) &&

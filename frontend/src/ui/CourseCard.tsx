@@ -1,35 +1,36 @@
 import {BookOpen,ChevronRight} from "lucide-react";
+import {useState} from "react";
 import type {Course} from "../types";
-import {presentCourse,courseMetric,type YuketangVideoSummary} from "../presentation";
+import {presentCourse} from "../presentation";
 import {platformInfo} from "./registry";
 
-/** Progress is never displayed without server_verified evidence and timestamp. */
-export function CourseCard({course,onInspect,yuketangSummary}:{course:Course;onInspect:(item:Course)=>void;yuketangSummary?:YuketangVideoSummary}){
+/** Cover, title and entry only: raw platform numbers are not shown as progress. */
+export function CourseCard({course,onInspect}:{course:Course;onInspect:(item:Course)=>void}){
   const definition=platformInfo(course.platform);
-  const progress=presentCourse(course,yuketangSummary);
-  const metric=courseMetric(course,yuketangSummary);
-  return <article className="course-card sf-course-card">
-    <div className="sf-course-head">
-      <div className={"sf-course-icon sf-provider-"+(definition?.color??"neutral")}><BookOpen size={19}/></div>
-      <span className="course-provider">{definition?.name??course.platform}</span>
+  const progress=presentCourse(course);
+  const cover=course.cover_url?.startsWith("https://")?course.cover_url:"";
+  const kind=course.course_type==="shared"?"共享课程":course.course_type==="ai"?"AI 课程":"";
+  return <article className={"course-card sf-course-card sf-course-card--"+progress.status}>
+    <CourseArtwork key={cover} cover={cover} color={definition?.color??"neutral"}/>
+    <div className="sf-course-body">
+      <strong title={course.title}>{course.title}</strong>
+      {kind?<span className="sf-course-kind">{kind}</span>:null}
     </div>
-    <strong title={course.title}>{course.title}</strong>
-    <small>{course.course_type==="ai"?"智慧课程":course.course_type==="shared"?"共享课程":"课程"}</small>
-    <div className="sf-course-evidence">{progress.label} · {progress.detail}</div>
-    <div className="sf-progress-area">
-      <div className="sf-progress-label">
-        <span>{metric.label}</span>
-        <span>{progress.percent===null?progress.label:progress.percent.toFixed(1)+"%"}</span>
-      </div>
-      {progress.percent!==null
-        ?<div className="sf-progress" role="progressbar" aria-label={"服务器已核验 · "+metric.label}
-          aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent}>
-          <div style={{width:progress.percent+"%"}}/>
-        </div>
-        :null}
-    </div>
-    <button className="secondary sf-course-details" type="button" onClick={()=>onInspect(course)}>
-      课程详情 <ChevronRight size={15}/>
+    <button className="sf-course-open sf-course-details" type="button" onClick={()=>onInspect(course)}>
+      进入课程 <ChevronRight size={15}/>
     </button>
   </article>;
+}
+
+/** A failed image falls back to the platform icon until the cover URL changes. */
+function CourseArtwork({cover,color}:{cover:string;color:string}){
+  const [broken,setBroken]=useState(false);
+  return cover&&!broken
+    ? <div className="sf-course-cover">
+        <img src={cover} alt="" loading="lazy" referrerPolicy="no-referrer"
+          onError={()=>setBroken(true)}/>
+      </div>
+    : <div className="sf-course-head">
+        <div className={"sf-course-icon sf-provider-"+color}><BookOpen size={19}/></div>
+      </div>;
 }

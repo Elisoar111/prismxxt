@@ -10,8 +10,8 @@ import tempfile
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 
-OWNER = "07xh"
-REPO = "StudyFlow"
+OWNER = "Elisoar111"
+REPO = "prismxxt"
 API = f"https://api.github.com/repos/{OWNER}/{REPO}/releases"
 
 class UpdateError(ValueError):

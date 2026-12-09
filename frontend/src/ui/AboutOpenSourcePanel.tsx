@@ -1,7 +1,7 @@
 import {useEffect,useId,useMemo,useRef,useState,type KeyboardEvent,type MouseEvent,type ReactNode} from "react";
 import {getVersion} from "@tauri-apps/api/app";
 import {invoke} from "@tauri-apps/api/core";
-import {ArrowLeft,BookOpen,CheckCircle2,ChevronLeft,ChevronRight,ExternalLink,FileCode2,FileText,Globe2,Info,Layers3,Scale,Search,ShieldCheck} from "lucide-react";
+import {ArrowLeft,BookOpen,CheckCircle2,ChevronLeft,ChevronRight,ExternalLink,FileCode2,FileText,Info,Layers3,Scale,Search,ShieldCheck} from "lucide-react";
 import {friendlyBridgeError,type ZhidaoDocument} from "../bridge";
 import {findLegalMatches,LEGAL_SEARCH_MAX_HIGHLIGHTS} from "./legalDocumentSearch";
 import "./aboutOpenSource.css";
@@ -10,28 +10,28 @@ type Section="overview"|"source";
 type DocumentId="terms"|"privacy"|"license"|"source";
 type SourceKind="repository"|"releases"|"zhs"|"yuketang"|"chaoxing";
 const sourceLinks:Readonly<Record<SourceKind,string>>={
-  repository:"https://github.com/07xh/StudyFlow",
-  releases:"https://github.com/07xh/StudyFlow/releases",
+  repository:"https://github.com/Elisoar111/prismxxt",
+  releases:"https://github.com/Elisoar111/prismxxt/releases",
   zhs:"https://github.com/pjm314159/zhs",
   yuketang:"https://github.com/07xh/yuketang-heartbeat",
   chaoxing:"https://github.com/Samueli924/chaoxing",
 };
 const licenses=[
   {id:"license" as const,title:"GNU GPL v3 开源许可",detail:"完整许可证正文",icon:Scale},
-  {id:"source" as const,title:"原版源码与来源",detail:"知到、雨课堂、学习通及许可来源登记",icon:FileCode2},
+  {id:"source" as const,title:"原版源码与来源",detail:"知到、雨课堂、某平台及许可来源登记",icon:FileCode2},
   {id:"terms" as const,title:"使用条款与第三方声明",detail:"产品与平台之间的关系",icon:FileText},
   {id:"privacy" as const,title:"隐私政策与数据说明",detail:"本机数据和凭据的处理方式",icon:ShieldCheck},
 ];
 const upstream=[
-  {kind:"repository" as const,title:"StudyFlow 源码",detail:"应用、前端与构建代码",note:"项目主仓库"},
+  {kind:"repository" as const,title:"prismxxt 源码",detail:"应用、前端与构建代码",note:"项目主仓库"},
   {kind:"zhs" as const,title:"ZHS",detail:"知到原版 Python 项目",note:"上游 · GPL-3.0"},
   {kind:"yuketang" as const,title:"雨课堂原版项目",detail:"07xh/yuketang-heartbeat · 原版任务与配置来源",note:"原版源码"},
-  {kind:"chaoxing" as const,title:"Samueli924/chaoxing",detail:"学习通实现的源码来源记录",note:"上游 · GPL v3"},
+  {kind:"chaoxing" as const,title:"Samueli924/chaoxing",detail:"某平台实现的源码来源记录",note:"上游 · GPL v3"},
 ];
 
 /** Product-level About & Open Source workspace, independent of Zhidao account tools. */
-export function AboutOpenSourcePanel({desktop,onOpenDeveloper}:{
-  desktop:boolean;onOpenDeveloper:()=>void;
+export function AboutOpenSourcePanel({desktop}:{
+  desktop:boolean;
 }){
   const [section,setSection]=useState<Section>("overview");
   const [version,setVersion]=useState<string|undefined>(undefined);
@@ -148,8 +148,8 @@ export function AboutOpenSourcePanel({desktop,onOpenDeveloper}:{
     <header className="sf-about-identity">
       <span className="sf-about-identity-mark" aria-hidden="true"><Layers3 size={25}/></span>
       <div className="sf-about-identity-copy">
-        <span className="sf-about-overline">STUDYFLOW · WINDOWS</span>
-        <h2>学序 <span>StudyFlow</span></h2>
+        <span className="sf-about-overline">PRISMXXT · WINDOWS</span>
+        <h2>prismxxt</h2>
         <p>把课程信息、学习任务和进度核验集中在同一个桌面工作台。</p>
       </div>
       <span className="sf-about-version" aria-label="当前版本">{!desktop?"Windows 桌面端":version===undefined?"读取版本中":version?"v"+version:"版本暂不可用"}</span>
@@ -211,8 +211,9 @@ export function AboutOpenSourcePanel({desktop,onOpenDeveloper}:{
       ?<div className="sf-about-overview" role="tabpanel" id={overviewPanelId} aria-labelledby={overviewTabId}>
         <section className="sf-about-section">
           <h3>关于项目</h3>
-          <p>StudyFlow 是独立开发的 Windows 学习助手，整合知到、雨课堂、学习通与 U校园的相关功能。各平台的本地任务状态与服务器核验结果分别展示，不将本地执行等同于官方完成记录。</p>
+          <p>prismxxt 是独立开发的 Windows 学习助手，围绕某一学习平台的课程、任务与进度核验提供本机工作台。本地任务状态与平台返回结果分别展示，不将本地执行等同于官方完成记录。</p>
           <dl className="sf-about-facts">
+            <div><dt>作者</dt><dd>Elisoar</dd></div>
             <div><dt>运行方式</dt><dd>Windows 桌面应用</dd></div>
             <div><dt>技术组成</dt><dd>Tauri · React · Python</dd></div>
             <div><dt>开源许可</dt><dd>GNU GPL v3</dd></div>
@@ -223,15 +224,12 @@ export function AboutOpenSourcePanel({desktop,onOpenDeveloper}:{
           <div className="sf-about-destinations">
             <a href={sourceLinks.repository} target="_blank" rel="noopener noreferrer"
               onClick={event=>openExternal(event,"repository")}>
-              <FileCode2 size={18}/><span><strong>项目源码</strong><small>GitHub · 07xh/StudyFlow</small></span><ExternalLink size={15}/>
+              <FileCode2 size={18}/><span><strong>项目源码</strong><small>GitHub · Elisoar111/prismxxt</small></span><ExternalLink size={15}/>
             </a>
             <a href={sourceLinks.releases} target="_blank" rel="noopener noreferrer"
               onClick={event=>openExternal(event,"releases")}>
               <CheckCircle2 size={18}/><span><strong>发行版本</strong><small>安装包与更新说明</small></span><ExternalLink size={15}/>
             </a>
-            <button type="button" onClick={onOpenDeveloper}>
-              <Globe2 size={18}/><span><strong>开发者网站</strong><small>在独立设置页面查看</small></span><ChevronRight size={15}/>
-            </button>
           </div>
         </section>
         <p className="sf-about-disclaimer">独立第三方项目，不代表相关教学平台官方。开源项目来源和许可证详见「开源与许可」。</p>

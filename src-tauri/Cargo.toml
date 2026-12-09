@@ -1,13 +1,14 @@
 [package]
-name = "studyflow"
-version = "0.1.1-rc.68"
-description = "StudyFlow Windows desktop shell"
-authors = ["StudyFlow contributors"]
+name = "prismxxt"
+version = "1.0.0-rc001"
+description = "prismxxt Windows desktop shell"
+authors = ["Elisoar"]
+repository = "https://github.com/Elisoar111/prismxxt"
 edition = "2021"
 rust-version = "1.77.2"
 
 [lib]
-name = "studyflow_lib"
+name = "prismxxt_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -15,13 +16,14 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-uuid = { version = "1", features = ["v4"] }
-base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
-    "Win32_Foundation", "Win32_Security", "Win32_System_JobObjects",
+    "Win32_Foundation", "Win32_Security", "Win32_System_Environment",
+    "Win32_System_JobObjects",
     "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
 ] }

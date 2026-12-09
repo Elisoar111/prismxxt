@@ -18,7 +18,9 @@ from studyflow.services import yanxi_question_bank as yanxi
 from studyflow.services import dpapi_storage
 from studyflow.services import yanxi_token_diagnostics as yanxi_diagnostics
 
-ROOT = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".studyflow") / "StudyFlow" / "question-bank"
+from studyflow.core import paths as app_paths
+
+ROOT = app_paths.data_root() / "question-bank"
 STORE_PATH = ROOT / "providers.dpapi"
 MAX_TOKENS = 100
 LOCK = threading.RLock()

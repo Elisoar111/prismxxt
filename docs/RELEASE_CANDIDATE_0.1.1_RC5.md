@@ -1,4 +1,4 @@
-# 学序 StudyFlow 0.1.1-rc.5 · 各学习平台独立课程首页
+# prismxxt StudyFlow 0.1.1-rc.5 · 各学习平台独立课程首页
 
 这是 Windows 候选版，整合 PR #71 的导航去重与 PR #72 的完整课程主页改造。
 

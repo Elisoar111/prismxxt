@@ -1,50 +1,6 @@
 import {invoke} from "@tauri-apps/api/core";
 import type {Platform, PlatformState, Course} from "./types";
-import type {OriginalYktOptions,ZhsStoredOptions} from "./legacyPlayback";
 
-export type Video = {id: string; name: string; chapter: string};
-export type Config = {session_id: string; csrf_token: string; classroom_id: string; university_id: string; sign: string};
-export type UCampusConfig = {variant:"ai"|"classic";catalog_url:string;cookie:string;authorization:string;annotator_token?:string;school_id?:string};
-export type UCampusSessionInfo = {configured:boolean;variant:"ai"|"classic"|null;jwt_lifetime?:"expired"|"expiring"|"not_expired"|"unknown"};
-export type UCampusSocketDiagnostic={
-  transport:"legacy_socketio_v3";handshake:"namespace_joined";
-  learning_events_sent:0;progress_verified:false;ai5_compatible:null;
-};
-export type UCampusFabricatedStatus={
-  run_id:string;course_id:string;unit_id:string;phase:string;active:boolean;paused:boolean;
-  generated:number;sent:number;transport_accepted:number;server_confirmed:number;
-  completed:number;reported:number;sender_connected:boolean;last_error:string;
-  progress_causality:"unverified";source_kind:"synthetic_activity";
-  restart_resume_supported:boolean;snapshot_store_configured:boolean;
-  tasks:Array<{resource_id:string;title:string;dtype:string;duration_seconds:number;
-    state:string;generated:number;sent:number;accepted:number;confirmed:number;
-    position_seconds:number;server_completed:boolean|null;last_error:string}>;
-};
-export type UCampusFabricatedHistory={
-  records:Array<{run_id:string;course_id:string;unit_id:string;phase:string;
-    resources:number;generated:number;sent:number;server_readback_passed:number;
-    resume_available:false;progress_causality:"unverified"}>;
-  resume_available:false;
-};
-export type UCampusFabricatedCapabilities={
-  ok:boolean;local_generation:boolean;socket_transport_available:boolean;
-  session_configured:boolean;official_player_required:boolean;
-  activity_heartbeat:string;completion_packet:string;server_readback:string;message:string;
-};
-export type UCampusVerifiedProgress={
-  course_id:string;unit_id:string;verified_at:string;
-  total:number;passed:number;not_passed:number;unknown:number;
-  required_total:number;required_passed:number;
-  tasks:Array<{id:string;type:string;required:boolean|null;completed:boolean|null}>;
-};
-export type UCampusMonitorStatus={
-  enabled:boolean;course_id:string;unit_id:string;
-  state:string;checked_at:string;total:number;passed:number;unknown:number
-};
-export type UCampusUnit = {id:string;title:string;completed:boolean|null};
-export type UCampusTask = {id:string;unit_id:string;title:string;type:string;required:boolean|null;completed:boolean|null};
-export type YuketangScope = {classroom_id:string;university_id:string;has_session:boolean;has_sign:boolean};
-export type YuketangSessionMarker = {marker:string};
 export type BridgeRequest =
   | {id: string; version: 1; operation: "updates.latest" | "updates.sources"}
   | {id: string; version: 1; operation: "updates.settings.get"}
@@ -62,60 +18,39 @@ export type BridgeRequest =
   | {id: string; version: 1; operation: "ping"}
   | {id: string; version: 1; operation: "platform.status"}
   | {id: string; version: 1; operation: "courses.list"; platform: Platform}
-  | {id: string; version: 1; operation: "ucampus.units.list"; course_id: string}
-  | {id: string; version: 1; operation: "ucampus.unit.tasks"; course_id: string; unit_id: string}
-  | {id: string; version: 1; operation: "ucampus.progress.verify"; course_id: string; unit_id: string}
-  | {id: string; version: 1; operation: "ucampus.monitor.status" | "ucampus.monitor.tick"}
-  | {id: string; version: 1; operation: "ucampus.monitor.configure"; enabled: boolean; course_id?: string; unit_id?: string}
-  | {id: string; version: 1; operation: "ucampus.socket.diagnose"}
-  | {id: string; version: 1; operation: "ucampus.fabricated.capabilities"}
-  | {id: string; version: 1; operation: "ucampus.fabricated.start"; course_id: string; unit_id: string; pulses?: number; speed?: number; duration_seconds?: number; heartbeat_interval?: number; instant_complete?: boolean}
-  | {id: string; version: 1; operation: "ucampus.fabricated.status"; course_id: string}
-  | {id: string; version: 1; operation: "ucampus.fabricated.history"; course_id: string}
-  | {id: string; version: 1; operation: "ucampus.fabricated.pause" | "ucampus.fabricated.resume" | "ucampus.fabricated.stop"; course_id: string; run_id: string}
-  | {id: string; version: 1; operation: "ucampus.session.info"}
-  | {id: string; version: 1; operation: "ucampus.session.configure"; configuration: UCampusConfig}
-  | {id: string; version: 1; operation: "ucampus.session.login"; username: string; password: string}
-  | {id: string; version: 1; operation: "ucampus.session.clear"}
   | {id: string; version: 1; operation: "xuexitong.session.configure"; cookie: string}
   | {id: string; version: 1; operation: "xuexitong.session.clear"}
+  | {id:string;version:1;operation:"xuexitong.session.login";phone:string;password:string;
+     remember?:boolean;force?:boolean}
+  | {id:string;version:1;operation:"xuexitong.session.login.saved"}
+  | {id:string;version:1;operation:"xuexitong.session.account"}
+  | {id:string;version:1;operation:"xuexitong.session.profile";refresh?:boolean}
+  | {id:string;version:1;operation:"xuexitong.session.qr.start"}
+  | {id:string;version:1;operation:"xuexitong.session.qr.poll"|"xuexitong.session.qr.cancel";attempt_id:string}
   | {id: string; version: 1; operation: "xuexitong.settings.get"}
   | {id: string; version: 1; operation: "xuexitong.settings.save"; settings: XuexitongSettings}
+  | {id: string; version: 1; operation: "xuexitong.cache.get" | "xuexitong.cache.clear"}
   | {id: string; version: 1; operation: "xuexitong.chapter.tasks"; course_id: string; chapter_id: string}
+  | {id: string; version: 1; operation: "xuexitong.course.pending"; course_id: string}
   | {id: string; version: 1; operation: "xuexitong.chapters.list"; course_id: string}
-  | {id: string; version: 1; operation: "videos.list"; platform: "yuketang"; course_id?: string}
-  | {id: string; version: 1; operation: "yuketang.course.detail"; course_id: string; offset: number; limit: number}
-  | {id: string; version: 1; operation: "yuketang.configure"; configuration: Config}
-  | {id: string; version: 1; operation: "yuketang.scope.get"}
-  | {id: string; version: 1; operation: "yuketang.session.marker"}
-  | {id: string; version: 1; operation: "yuketang.scope.save"; scope: {classroom_id:string;university_id:string;sign?:string}}
-  | {id: string; version: 1; operation: "yuketang.clear"}
-  | {id: string; version: 1; operation: "yuketang.settings.get"}
-  | {id: string; version: 1; operation: "yuketang.settings.save"; settings: OriginalYktOptions}
-  | {id: string; version: 1; operation: "zhidao.zhs.settings.get"; course_key?:string}
-  | {id: string; version: 1; operation: "zhidao.zhs.settings.save"; course_key?:string; settings: ZhsStoredOptions}
-  | {id: string; version: 1; operation: "zhidao.cookie.import"; content: string; mode: "file" | "text"}
-  | {id: string; version: 1; operation: "yuketang.progress"; run_id: string}
-  | {id: string; version: 1; operation: "zhidao.progress.sync"}
-  | {id: string; version: 1; operation: "zhidao.progress.verify"; course_key: string}
-  | {id: string; version: 1; operation: "zhidao.player.target"; course_key: string}
-  | {id: string; version: 1; operation: "zhidao.course.detail"; course_key: string}
-  | {id: string; version: 1; operation: "zhidao.zhs.knowledge.detail"; course_key: string; knowledge_id: string}
-  | {id: string; version: 1; operation: "zhidao.player.settings.get" | "zhidao.diagnose" | "zhidao.session.clear" | "zhidao.cache.clear"}
-  | {id: string; version: 1; operation: "zhidao.player.settings.save"; settings: ZhidaoPlayerSettings}
-  | {id: string; version: 1; operation: "zhidao.document.read"; document_id: "terms" | "privacy" | "license" | "source"}
-  | {id: string; version: 1; operation: "zhidao.mastery.catalog"; course_key: string; with_mastery?: boolean; force_refresh?: boolean}
-  | {id: string; version: 1; operation: "zhidao.mastery.auto.start"; course_key: string; settings: MasteryAutoSettings}
-  | {id: string; version: 1; operation: "zhidao.mastery.auto.status"; course_key: string}
-  | {id: string; version: 1; operation: "zhidao.mastery.auto.control"; course_key: string; action: "pause"|"resume"|"stop"}
-  | {id: string; version: 1; operation: "zhidao.mastery.round.start"; course_key: string; knowledge_id: string}
-  | {id: string; version: 1; operation: "zhidao.mastery.round.active"; course_key: string; knowledge_id: string}
-  | {id: string; version: 1; operation: "zhidao.mastery.round.answer"; course_key: string; knowledge_id: string; question_id: string; answer: string | number | Array<string | number>}
-  | {id: string; version: 1; operation: "zhidao.mastery.round.submit"; course_key: string; knowledge_id: string}
-  | {id: string; version: 1; operation: "zhidao.mastery.round.discard"; course_key: string; knowledge_id: string}
-  | {id: string; version: 1; operation: "zhidao.mastery.wrong"; course_key: string; knowledge_id: string; exam_test_id?: string}
+  | {id:string;version:1;operation:"xuexitong.browser.status"}
+  | {id:string;version:1;operation:"xuexitong.browser.launch";url?:string}
+  | {id:string;version:1;operation:"xuexitong.browser.open";url:string}
+  | {id:string;version:1;operation:"xuexitong.browser.close"}
+  | {id:string;version:1;operation:"xuexitong.browser.login_check"}
+  | {id:string;version:1;operation:"xuexitong.automation.start";course_id?:string;
+     chapter_id?:string;options?:XuexitongAutomationOptions}
+  | {id:string;version:1;operation:"xuexitong.quiz.answer";mode?:"assist"|"auto"}
+  | {id:string;version:1;operation:"xuexitong.automation.status"}
+  | {id:string;version:1;operation:"xuexitong.automation.pause";run_id?:string}
+  | {id:string;version:1;operation:"xuexitong.automation.resume";run_id?:string}
+  | {id:string;version:1;operation:"xuexitong.automation.stop";run_id?:string}
+  | {id:string;version:1;operation:"xuexitong.automation.logs";limit?:number}
+  | {id:string;version:1;operation:"xuexitong.ai.settings.get"}
+  | {id:string;version:1;operation:"xuexitong.ai.settings.save";settings:XuexitongAiSettingsInput}
+  | {id:string;version:1;operation:"xuexitong.ai.models.list";provider:XuexitongAiModelSource}
+  | {id:string;version:1;operation:"xuexitong.ai.test";provider:XuexitongAiTestSource}
   | {id: string; version: 1; operation: "studyflow.consent.status" | "studyflow.consent.accept"}
-  | {id: string; version: 1; operation: "zhidao.qr.start" | "zhidao.qr.status" | "zhidao.qr.cancel"}
   | {id:string;version:1;operation:"xuexitong.heartbeat.start";course_id:string;
      speed?:number;jobs?:number;instant_complete?:boolean;settings?:XuexitongSettings;
      heartbeat_interval_video_seconds?:number;max_wall_seconds?:number;
@@ -128,6 +63,8 @@ export type BridgeRequest =
   | {id:string;version:1;operation:"xuexitong.heartbeat.stop";run_id:string};
 
 export type XuexitongSettings = {playback_speed:number;concurrency:number;skip_completed:boolean;verify_after_run:boolean};
+export type XuexitongCacheStatus={path:string;exists:boolean;symlink:boolean;files:number;bytes:number;markdown:number;images:number};
+export type XuexitongCacheClearResult={path:string;removed_files:number;removed_bytes:number;failed:number};
 export type HeartbeatTaskView={
   task_id:string;run_id:string;course_key:string;chapter_id?:string;chapter:string;title:string;
   state:string;playing_time:number;duration:number;speed:number;
@@ -150,43 +87,15 @@ export type HeartbeatStartResult={
   task_count:number;chapter_count:number;speed:number;jobs:number;instant_complete:boolean;
 };
 export type XuexitongTaskItem = {id:string;type:string;title:string;chapter_id:string;completed:boolean|null};
-export type ZhidaoProgressSnapshot = {courses:Course[];incomplete:boolean;fetched_at:string|null};
 export type UpdateSettings = {channel:"stable"|"beta"; mode:"notify"|"download"; source:"auto"|"github"|"proxy"; fallback:boolean};
 export type AvailableUpdate = {version:string;notes:string;downloadable:boolean};
 export type ReleaseChangelogEntry = {version:string;title:string;notes:string;published_at:string};
-export type ZhidaoPlayerSettings = {speed:"1"|"1.25"|"1.5"|"2";allowMinimize:boolean;autoStart:boolean;autoNext:boolean;mode:"official"|"zhs-original"};
-export type ZhidaoPlayerTarget = {course_key:string;course_type:"ai"|"shared";course_id:string;class_id:string;recruit_and_course_id:string;title:string};
-export type ZhidaoDiagnostic = {code:number;state:string;lines:string[]};
 export type ZhidaoDocument = {id:string;title:string;content:string};
-export type YuketangVideoProgress = {
-  id:string;name:string;chapter:string;
-  progress_percent:number|null;server_completed:boolean|null;
-  last_point_seconds:number|null;duration_seconds:number|null;
-  verified_at:string|null;
-};
-export type YuketangCourseProgress = {
-  course_id:string;offset:number;total:number;next_offset:number|null;
-  items:YuketangVideoProgress[];
-};
-export type ZhsKnowledgeDetail = {
-  course_key:string;knowledge_id:string;name:string;content:string;
-  content_available:boolean;detail_metadata_present:boolean;
-  listed_resource_count:number;official_resource_count:number|null;
-  official_finished_resource_count:number|null;catalog_mismatch:boolean;
-  catalog_source:"desktop"|"mobile"|null;detail_source:"desktop"|"mobile";
-  mobile_knowledge_progress_percent:number|null;
-  knowledge_progress_percent:number;progress_sources_disagree:boolean;
-  verification:"read_only";
-  verified_at:string;study_record_submitted:false;
-};
-
-export type ZhidaoCourseDetail = {course_key:string;title:string;course_type:"ai"|"shared";verified:boolean;stale:boolean;verified_at:string|null;done:number;total:number;percent:number|null;items:Array<{name:string;theme?:string;knowledge_id?:number|null;video_id?:number|null;chapter_id?:number|null;chapter_name?:string;progress_percent?:number;fully_progressed?:boolean;duration_seconds?:number;studied_seconds?:number;server_completed?:boolean}>};
-
 export type BridgeResponse<T> =
   | {id: string | null; ok: true; data: T}
   | {id: string | null; ok: false; error: string};
 
-export interface StudyFlowTransport {
+export interface PrismxxtTransport {
   request<T>(message: BridgeRequest): Promise<BridgeResponse<T>>;
 }
 
@@ -219,7 +128,7 @@ function classifyTauriInvokeError(value: unknown): string {
 }
 
 /** Real Tauri/sidecar interface only. A browser preview never simulates a local service. */
-export function getStudyFlowTransport(): StudyFlowTransport | null {
+export function getPrismxxtTransport(): PrismxxtTransport | null {
   if (!isDesktop()) return null;
   return {
     async request<T>(message: BridgeRequest): Promise<BridgeResponse<T>> {
@@ -232,65 +141,59 @@ export function getStudyFlowTransport(): StudyFlowTransport | null {
   };
 }
 
-async function checkedRequest<T>(transport: StudyFlowTransport, message: BridgeRequest): Promise<T> {
+async function checkedRequest<T>(transport: PrismxxtTransport, message: BridgeRequest): Promise<T> {
   const result = await transport.request<T>(message);
   if (!result || result.id !== message.id || typeof result.ok !== "boolean") {
     throw new Error("INVALID_IPC_RESPONSE");
   }
   if (!result.ok) {
-    const allowed = new Set(["INVALID_UCAMPUS_CONFIG", "UCAMPUS_CREDENTIAL_STORAGE_FAILED", "XUEXITONG_TASK_STOP_TIMEOUT", "INVALID_XUEXITONG_COOKIE", "XUEXITONG_CREDENTIAL_STORAGE_FAILED", "INVALID_XUEXITONG_SETTINGS", "XUEXITONG_SETTINGS_UNAVAILABLE", "INVALID_REQUEST", "UNSUPPORTED_VERSION", "UNKNOWN_PLATFORM",
-                             "PLATFORM_NOT_READY", "UNKNOWN_OPERATION", "CREDENTIAL_STORAGE_FAILED", "INVALID_YUKETANG_CONFIGURATION", "UPDATE_FAILED", "INVALID_UPDATE_SETTINGS",
+    const allowed = new Set(["XUEXITONG_TASK_STOP_TIMEOUT", "INVALID_XUEXITONG_COOKIE", "XUEXITONG_CREDENTIAL_STORAGE_FAILED", "INVALID_XUEXITONG_SETTINGS", "XUEXITONG_SETTINGS_UNAVAILABLE", "XUEXITONG_CACHE_UNAVAILABLE", "INVALID_REQUEST", "UNSUPPORTED_VERSION", "UNKNOWN_PLATFORM",
+                             "PLATFORM_NOT_READY", "UNKNOWN_OPERATION", "CREDENTIAL_STORAGE_FAILED", "UPDATE_FAILED", "INVALID_UPDATE_SETTINGS",
                              "UPDATE_NETWORK_FAILED", "UPDATE_RATE_LIMITED", "UPDATE_RELEASE_INVALID", "UPDATE_ASSET_UNAVAILABLE",
                              "UPDATE_DOWNLOAD_FAILED", "UPDATE_CHECKSUM_FAILED", "UPDATE_STORAGE_FAILED", "UPDATE_REDIRECT_REJECTED", "UPDATE_MIRROR_UNAVAILABLE",
-                             "ZHIDAO_QR_UNAVAILABLE", "INVALID_COOKIE_IMPORT", "COOKIE_IMPORT_FAILED",
-                             "YUKETANG_SETTINGS_UNAVAILABLE", "INVALID_YUKETANG_SETTINGS",
-                             "ZHIDAO_PROGRESS_FAILED", "COURSE_NOT_FOUND", "COURSE_ROUTE_UNAVAILABLE",
-                             "PLAYER_SETTINGS_UNAVAILABLE", "INVALID_PLAYER_SETTINGS", "ZHS_SETTINGS_UNAVAILABLE", "INVALID_ZHS_SETTINGS", "ZHS_DETAIL_UNAVAILABLE", "ZHS_DETAIL_RESOURCES_UNCONFIRMED", "KNOWLEDGE_NOT_FOUND", "ZHIDAO_DIAGNOSE_FAILED",
-                             "LOGIN_REQUIRED", "LOGIN_UNCONFIRMED", "LOGIN_CHECK_UNAVAILABLE", "NOT_AI_COURSE", "MASTERY_UNAVAILABLE", "PAPER_UNAVAILABLE", "PAPER_EMPTY",
-                             "NO_ACTIVE_ROUND", "ROUND_EXPIRED", "QUESTION_NOT_IN_ROUND", "EMPTY_ANSWER",
-                             "ANSWER_SAVE_FAILED", "SUBMIT_FAILED", "SUBMIT_IN_PROGRESS", "SUBMIT_STATUS_UNKNOWN", "ROUND_ALREADY_SUBMITTED", "ZHS_MASTERY_UNAVAILABLE", "MASTERY_AUTO_RUNNING", "MASTERY_AUTO_NOT_RUNNING", "AI_KEY_REQUIRED",
-                             "ZHIDAO_DATA_CLEAR_FAILED", "INVALID_DOCUMENT", "DOCUMENT_UNAVAILABLE", "CONSENT_STORAGE_FAILED",
+                             "INVALID_COOKIE_IMPORT", "COOKIE_IMPORT_FAILED",
+                             "LOGIN_REQUIRED", "LOGIN_UNCONFIRMED", "LOGIN_CHECK_UNAVAILABLE",
+                             "COURSE_NOT_FOUND", "INVALID_DOCUMENT", "DOCUMENT_UNAVAILABLE", "CONSENT_STORAGE_FAILED",
                              "XUEXITONG_COURSE_REQUIRED", "XUEXITONG_TASK_ALREADY_RUNNING",
                              "XUEXITONG_INVALID_PARAMETER", "XUEXITONG_INVALID_TARGET",
                              "XUEXITONG_SESSION_MISSING", "XUEXITONG_INTERNAL_ERROR",
                              "XUEXITONG_UNKNOWN_OPERATION", "XUEXITONG_TASK_NOT_RUNNING",
                              "XUEXITONG_RUN_ID_MISMATCH", "XUEXITONG_NO_TARGET_FOR_DTYPE",
-                             "XUEXITONG_NO_ACTIVE_TASK",
-                             "UCAMPUS_COURSE_REQUIRED", "UCAMPUS_INVALID_PARAMETER",
-                             "UCAMPUS_INVALID_MEDIA_TASK", "UCAMPUS_NO_MEDIA_TASKS",
-                             "UCAMPUS_TASK_ALREADY_RUNNING", "UCAMPUS_TASK_NOT_RUNNING",
-                             "UCAMPUS_RUN_ID_MISMATCH", "UCAMPUS_RUNTIME_UNAVAILABLE",
-                             "UCAMPUS_SESSION_MISSING", "UCAMPUS_SESSION_EXPIRED",
-                              "INVALID_UCAMPUS_LOGIN", "UCAMPUS_LOGIN_UNAVAILABLE", "UCAMPUS_LOGIN_REJECTED",
-                              "UCAMPUS_LOGIN_FORMAT_UNVERIFIED", "UCAMPUS_LOGIN_VERIFICATION_REQUIRED", "UCAMPUS_LOGIN_RATE_LIMITED",
-                              "UCAMPUS_CATALOG_UNAVAILABLE", "UCAMPUS_CATALOG_FORMAT_UNVERIFIED",
-                              "UCAMPUS_MONITOR_STORAGE_FAILED", "UCAMPUS_MONITOR_UNAVAILABLE",
-                             "UCAMPUS_AI_ONLY", "UCAMPUS_OPEN_ID_REQUIRED",
-                             "UCAMPUS_PROGRESS_UNAVAILABLE", "UCAMPUS_PROGRESS_FORMAT_UNVERIFIED",
-                             "UCAMPUS_INVALID_FABRICATED_PARAMETER", "UCAMPUS_INVALID_FABRICATED_TARGET",
-                             "UCAMPUS_INVALID_FABRICATED_PAYLOAD", "UCAMPUS_INVALID_FABRICATED_SEQUENCE",
-                             "UCAMPUS_RATE_LIMITED", "UCAMPUS_SUBMIT_REJECTED",
-                             "UCAMPUS_SUBMIT_UNVERIFIED", "UCAMPUS_SEND_UNAVAILABLE",
-                             "UCAMPUS_SENDER_UNAVAILABLE", "UCAMPUS_RUN_FAILED",
-                             "UCAMPUS_CLEANUP_FAILED"]);
+                             "XUEXITONG_NO_ACTIVE_TASK", "XUEXITONG_RUN_ID_REQUIRED",
+                             "XUEXITONG_BROWSER_UNAVAILABLE", "XUEXITONG_BROWSER_LAUNCH_FAILED",
+                             "BROWSER_NOT_INSTALLED", "BROWSER_LAUNCH_FAILED",
+                             "XUEXITONG_BROWSER_OPEN_FAILED", "XUEXITONG_AUTOMATION_NOT_RUNNING",
+                             "XUEXITONG_AUTOMATION_RUNNING", "XUEXITONG_AUTOMATION_UNAVAILABLE",
+                             "XUEXITONG_AUTOMATION_FAILED", "XUEXITONG_NOT_LOGGED_IN", "XUEXITONG_NO_COURSE",
+                             "BROWSER_UNAVAILABLE", "BROWSER_TIMEOUT", "BROWSER_CALL_FAILED",
+                             "XUEXITONG_AI_SETTINGS_UNAVAILABLE", "XUEXITONG_AI_KEY_REQUIRED",
+                             "XUEXITONG_LOGIN_REJECTED", "XUEXITONG_LOGIN_PAGE_UNAVAILABLE",
+                             "XUEXITONG_LOGIN_FORM_UNAVAILABLE", "XUEXITONG_LOGIN_INPUT_REJECTED",
+                             "XUEXITONG_LOGIN_BUSY", "XUEXITONG_LOGIN_NO_SESSION", "XUEXITONG_LOGIN_CAPTCHA_REQUIRED",
+                             "XUEXITONG_LOGIN_FAILED", "INVALID_XUEXITONG_LOGIN",
+                             "XUEXITONG_BROWSER_TIMEOUT", "XUEXITONG_BROWSER_CALL_FAILED",
+                             "XUEXITONG_QUIZ_PAGE_UNAVAILABLE", "XUEXITONG_QUIZ_UNAVAILABLE",
+                             "XUEXITONG_AI_DISABLED", "XUEXITONG_AI_INVALID", "XUEXITONG_AI_UNAVAILABLE",
+                             "INVALID_XUEXITONG_AI_SETTINGS", "XUEXITONG_AI_STORAGE_FAILED",
+                             "XUEXITONG_AI_MODELS_AUTH", "XUEXITONG_AI_MODELS_UNSUPPORTED", "XUEXITONG_AI_MODELS_UNAVAILABLE"]);
     throw new Error(allowed.has(result.error) ? result.error : "PLATFORM_NOT_READY");
   }
   return result.data;
 }
 
 export async function request<T>(message: WithoutEnvelope<BridgeRequest>): Promise<T> {
-  const transport = getStudyFlowTransport();
+  const transport = getPrismxxtTransport();
   if (!transport) throw new Error("BRIDGE_NOT_READY");
   const full = {...message, id: nextId(), version: 1} as BridgeRequest;
   return checkedRequest<T>(transport, full);
 }
 
 function validPlatform(value: unknown): value is Platform {
-  return value === "zhidao" || value === "yuketang" || value === "xuexitong" || value === "ucampus";
+  return value === "xuexitong";
 }
 
 /** Can be unit-tested with a fake transport; production uses the real Tauri bridge. */
-export async function fetchPlatformStatuses(transport: StudyFlowTransport): Promise<PlatformState[]> {
+export async function fetchPlatformStatuses(transport: PrismxxtTransport): Promise<PlatformState[]> {
   const data = await checkedRequest<unknown>(transport, {id: nextId(), version: 1, operation: "platform.status"});
   if (!Array.isArray(data)) throw new Error("INVALID_IPC_RESPONSE");
   const result = new Map<Platform, PlatformState>();
@@ -305,17 +208,18 @@ export async function fetchPlatformStatuses(transport: StudyFlowTransport): Prom
       courses: [],
     });
   }
-  if (result.size !== 4) throw new Error("INVALID_IPC_RESPONSE");
-  return ["zhidao", "yuketang", "xuexitong", "ucampus"].map(p => result.get(p as Platform)!);
+  if (result.size !== 1) throw new Error("INVALID_IPC_RESPONSE");
+  // prismxxt 只支持某平台：平台状态中缺某平台视为 IPC 协议异常。
+  return ["xuexitong"].map(p => result.get(p as Platform)!);
 }
 
 export async function fetchStatuses(): Promise<PlatformState[]> {
-  const transport = getStudyFlowTransport();
+  const transport = getPrismxxtTransport();
   if (!transport) throw new Error("BRIDGE_NOT_READY");
   return fetchPlatformStatuses(transport);
 }
 
-export async function fetchCourses(transport: StudyFlowTransport, platform: Platform): Promise<Course[]> {
+export async function fetchCourses(transport: PrismxxtTransport, platform: Platform): Promise<Course[]> {
   const data = await checkedRequest<unknown>(transport, {id: nextId(), version: 1, operation: "courses.list", platform});
   if (!Array.isArray(data)) throw new Error("INVALID_IPC_RESPONSE");
   const result: Course[] = [];
@@ -342,13 +246,14 @@ export async function fetchCourses(transport: StudyFlowTransport, platform: Plat
       verified_at: typeof row.verified_at === "string" && row.verified_at.length <= 64 ? row.verified_at : null,
       session_marker: typeof row.session_marker === "string" && /^[a-f0-9]{64}$/.test(row.session_marker) ? row.session_marker : null,
       progress_metric: row.progress_metric === "official_ai_schedule" || row.progress_metric === "knowledge_point_full" || row.progress_metric === "completed_videos" ? row.progress_metric : null,
+      cover_url: typeof row.cover_url === "string" && /^https?:\/\/[^\s"']{4,500}$/.test(row.cover_url) ? row.cover_url : undefined,
     });
   }
   return result;
 }
 
 export async function fetchCoursesFromDesktop(platform: Platform): Promise<Course[]> {
-  const transport = getStudyFlowTransport();
+  const transport = getPrismxxtTransport();
   if (!transport) throw new Error("BRIDGE_NOT_READY");
   return fetchCourses(transport, platform);
 }
@@ -364,30 +269,68 @@ export function friendlyUpdateError(value: unknown): string {
     case "UPDATE_DOWNLOAD_FAILED": return "所有已启用下载源均下载失败，断点数据已保留，可稍后重试。";
     case "UPDATE_MIRROR_UNAVAILABLE": return "公共代理无法使用，请选 GitHub 官方源或打开失败自动切换。";
     case "UPDATE_CHECKSUM_FAILED": return "安装包 SHA-256 校验失败，未保存不可信安装包，请从官方发布页重新下载。";
-    case "UPDATE_STORAGE_FAILED": return "无法写入学序更新目录，请检查磁盘空间和文件夹权限。";
+    case "UPDATE_STORAGE_FAILED": return "无法写入prismxxt 更新目录，请检查磁盘空间和文件夹权限。";
     case "UPDATE_REDIRECT_REJECTED": return "下载地址跳转到未认可的网站，已中止以保护安装包安全。";
     case "BRIDGE_NOT_READY":
     case "BRIDGE_RESPONSE_INVALID": return friendlyBridgeError(value);
     default:
       if (code.startsWith("BRIDGE_") || code.startsWith("QUESTIONBANK_") || code.startsWith("YANXI_"))
         return friendlyBridgeError(value);
-      return "更新操作失败，原因暂未识别。可从学序 GitHub 官方发布页手动下载安装。";
+      return "更新操作失败，原因暂未识别。可从prismxxt GitHub 官方发布页手动下载安装。";
   }
 }
 
 export function friendlyBridgeError(value: unknown): string {
   const code = value instanceof Error ? value.message : typeof value === "string" ? value : "";
   switch (code) {
-    case "BRIDGE_NOT_READY": return "学序 Windows IPC 服务不可用；请检查桌面版和 Python sidecar。";
+    case "BRIDGE_NOT_READY": return "prismxxt Windows IPC 服务不可用；请检查桌面版和 Python sidecar。";
     case "BRIDGE_BINARY_MISSING": return "安装包缺少 Python Sidecar（studyflow-bridge.exe）；请安装最新完整 Windows 安装包。";
     case "BRIDGE_START_FAILED": return "Python Sidecar 启动失败；请检查 Windows 安全软件是否隔离了 studyflow-bridge.exe。";
     case "BRIDGE_PROTOCOL_FAILED": return "Python Sidecar 已启动，但 JSONL 响应无效；请更新完整安装包。";
     case "BRIDGE_RESPONSE_INVALID": return "Python Sidecar 返回无效数据，本次读取已停止。";
     case "BRIDGE_PROCESS_FAILED": return "Python Sidecar 在处理请求时异常退出。";
-    case "BRIDGE_RESOURCE_DIR_FAILED": return "学序安装资源目录无法定位，请重新安装完整版本。";
+    case "BRIDGE_RESOURCE_DIR_FAILED": return "prismxxt 安装资源目录无法定位，请重新安装完整版本。";
     case "BRIDGE_COMMAND_UNAVAILABLE": return "桌面端与前端版本不匹配，请重新安装同一版本。";
-    case "BRIDGE_COMMAND_REJECTED": return "桌面端拒绝了此操作（IPC 白名单或参数不匹配），并非 Python sidecar 缺失；请更新学序。";
-    case "QUESTIONBANK_UNKNOWN_PROVIDER": return "该题库尚未接入学序，请在设置里选择已支持的题库。";
+    case "BRIDGE_COMMAND_REJECTED": return "桌面端拒绝了此操作（IPC 白名单或参数不匹配），并非 Python sidecar 缺失；请更新prismxxt。";
+    case "BROWSER_NOT_INSTALLED": return "未找到可用于登录的 Edge 或 Chrome，请安装后重试。";
+    case "BROWSER_LAUNCH_FAILED": return "无法启动后台登录，请重试或改用导入 Cookie。";
+    case "XUEXITONG_LOGIN_BUSY": return "已有一次登录正在进行，请等它结束后再试。";
+    case "XUEXITONG_LOGIN_CAPTCHA_REQUIRED": return "某平台要求额外验证，请改用某平台 App 扫码登录。";
+    case "XUEXITONG_LOGIN_REJECTED": return "某平台拒绝了这次登录，请核对手机号和密码。";
+    case "XUEXITONG_LOGIN_PAGE_UNAVAILABLE": return "打不开某平台登录页，请检查网络后重试。";
+    case "XUEXITONG_LOGIN_FORM_UNAVAILABLE": return "某平台登录页结构发生变化，暂时无法自动填写。";
+    case "XUEXITONG_LOGIN_INPUT_REJECTED": return "登录页没有接受填入的账号或密码，请稍后重试或改用粘贴 Cookie。";
+    case "XUEXITONG_LOGIN_NO_SESSION": return "登录流程结束了，但没有取得某平台会话，请重试。";
+    case "XUEXITONG_LOGIN_FAILED": return "登录过程出现未预期的错误，请重试或改用粘贴 Cookie。";
+    case "INVALID_XUEXITONG_LOGIN": return "手机号须为 5 至 64 个字符、密码 1 至 128 个字符，且不能含换行。";
+    case "XUEXITONG_AUTOMATION_RUNNING": return "已有浏览器自动化任务在运行或暂停，请先在所属课程停止该任务。";
+    case "XUEXITONG_AUTOMATION_NOT_RUNNING": return "当前没有可控制的浏览器自动化任务，请刷新状态。";
+    case "XUEXITONG_AUTOMATION_UNAVAILABLE":
+    case "XUEXITONG_AUTOMATION_FAILED": return "浏览器自动化未能运行，请查看运行状态和日志。";
+    case "XUEXITONG_NO_COURSE": return "请先选择有效的某平台课程，再开始浏览器自动化。";
+    case "XUEXITONG_NOT_LOGGED_IN": return "自动化浏览器尚未登录某平台。请确认prismxxt 内已登录，再打开对应课程。";
+    case "BROWSER_UNAVAILABLE":
+    case "XUEXITONG_BROWSER_UNAVAILABLE": return "未连接到prismxxt 打开的某平台页面。请在「浏览器自动化」中打开课程页，等页面显示后再重试。";
+    case "XUEXITONG_BROWSER_LAUNCH_FAILED": return "自动化浏览器启动失败，请检查 Edge 或 Chrome 是否可用。";
+    case "BROWSER_TIMEOUT":
+    case "XUEXITONG_BROWSER_TIMEOUT": return "浏览器响应超时，请重试。";
+    case "BROWSER_CALL_FAILED":
+    case "XUEXITONG_BROWSER_CALL_FAILED": return "浏览器调试接口调用失败，请重启浏览器后重试。";
+    case "XUEXITONG_QUIZ_PAGE_UNAVAILABLE": return "没有检测到已打开的某平台页面。请先在prismxxt 里打开课程并进入要做的那一页，再点这个按钮。";
+    case "XUEXITONG_QUIZ_UNAVAILABLE": return "答题过程中浏览器没有响应，请确认浏览器窗口还在、页面没有关闭后重试。";
+    case "XUEXITONG_AI_KEY_REQUIRED": return "当前 AI 提供商缺少 API 密钥，请在「设置 → AI 答题」里补填后重试。";
+    case "XUEXITONG_AI_DISABLED": return "还没有配置 AI 通道。请到「设置 → AI 答题」粘贴 API Key 并启用后再试。";
+    case "XUEXITONG_AI_INVALID":
+    case "INVALID_XUEXITONG_AI_SETTINGS": return "AI 配置不符合要求，请检查 HTTPS 地址、模型和密钥格式。";
+    case "XUEXITONG_AI_STORAGE_FAILED": return "无法写入本机 AI 设置。请检查prismxxt 数据目录的写入权限和磁盘空间。";
+    case "XUEXITONG_AI_UNAVAILABLE": return "无法读取本机 AI 设置。请检查数据目录权限或重新保存配置。";
+    case "XUEXITONG_AI_MODELS_AUTH": return "提供商拒绝了 API 密钥或没有模型列表权限，请核对密钥与权限。";
+    case "XUEXITONG_AI_MODELS_UNSUPPORTED": return "该地址未提供兼容的模型列表。请检查 API 地址；也可使用预置模型或手动添加模型 ID。";
+    case "XUEXITONG_AI_MODELS_UNAVAILABLE": return "暂时无法获取模型。请检查网络和 API 地址；也可使用预置模型或手动添加模型 ID。";
+    case "XUEXITONG_AI_TEST_AUTH": return "连通性测试失败：提供商拒绝了 API 密钥（401/403），请核对密钥是否正确。";
+    case "XUEXITONG_AI_TEST_MODEL": return "连通性测试失败：该模型或接口路径不存在（404），请检查模型 ID 与 API 地址。";
+    case "XUEXITONG_AI_TEST_UNAVAILABLE": return "连通性测试失败：无法连接或返回内容异常，请检查网络、API 地址与代理设置。";
+    case "QUESTIONBANK_UNKNOWN_PROVIDER": return "该题库尚未接入prismxxt，请在设置里选择已支持的题库。";
     case "QUESTIONBANK_INVALID_TOKEN": return "Token 内容不符合所选题库的格式要求。";
     case "QUESTIONBANK_INVALID_LABEL": return "Token 备注须为 1 至 50 个字符。";
     case "QUESTIONBANK_INVALID_TOKEN_ID": return "Token 标识无效，请重新加载题库列表。";
@@ -439,7 +382,7 @@ export function friendlyBridgeError(value: unknown): string {
     case "UCAMPUS_LOGIN_UNAVAILABLE": return "U校园 SSO 登录接口请求失败，请检查网络或稍后再试。";
     case "UCAMPUS_LOGIN_REJECTED": return "U校园未接受本次登录，请检查账号密码及平台账号状态。";
     case "UCAMPUS_LOGIN_FORMAT_UNVERIFIED": return "U校园 SSO 返回的数据结构与当前适配器不一致，未保存会话。";
-    case "UCAMPUS_LOGIN_VERIFICATION_REQUIRED": return "U校园要求图片或数字验证码，请在官方登录窗口查看并手动填写。学序不会自动识别或绕过验证码。";
+    case "UCAMPUS_LOGIN_VERIFICATION_REQUIRED": return "U校园要求图片或数字验证码，请在官方登录窗口查看并手动填写。prismxxt 不会自动识别或绕过验证码。";
     case "UCAMPUS_LOGIN_RATE_LIMITED": return "U校园限制了本次登录请求，请遵循平台提示后再试。";
     case "UCAMPUS_CATALOG_UNAVAILABLE": return "U校园课程接口请求失败，请检查网络、账号与接口版本。";
     case "UCAMPUS_CATALOG_FORMAT_UNVERIFIED": return "U校园课程接口返回了未知数据格式；未生成任何模拟课程，请核验平台版本。";
@@ -458,11 +401,12 @@ export function friendlyBridgeError(value: unknown): string {
     case "UCAMPUS_SENDER_UNAVAILABLE": return "虚构心跳发送器未就绪，请重新配置会话。";
     case "UCAMPUS_RUN_FAILED": return "本机任务运行异常，已隐藏可能包含会话信息的错误详情。";
     case "UCAMPUS_CLEANUP_FAILED": return "任务结束时关闭通信连接失败，未将其视为平台完成证明。";
-    case "XUEXITONG_TASK_STOP_TIMEOUT": return "学习通任务尚未安全停止，请稍后重试退出或切换账号。";
-    case "INVALID_XUEXITONG_SETTINGS": return "学习通参数超出允许范围，原设置未修改。";
-    case "XUEXITONG_SETTINGS_UNAVAILABLE": return "学习通本机设置保存失败，请检查本地文件权限。";
-    case "INVALID_XUEXITONG_COOKIE": return "学习通登录会话格式不正确，请确认包含有效的 _uid/UID。";
-    case "XUEXITONG_CREDENTIAL_STORAGE_FAILED": return "学习通本机加密会话无法读取或保存，请检查用户目录权限。";
+    case "XUEXITONG_TASK_STOP_TIMEOUT": return "某平台任务尚未安全停止，请稍后重试退出或切换账号。";
+    case "INVALID_XUEXITONG_SETTINGS": return "某平台参数超出允许范围，原设置未修改。";
+    case "XUEXITONG_SETTINGS_UNAVAILABLE": return "某平台本机设置保存失败，请检查本地文件权限。";
+    case "XUEXITONG_CACHE_UNAVAILABLE": return "临时题目缓存读取或清理失败，请检查安装目录权限。";
+    case "INVALID_XUEXITONG_COOKIE": return "某平台登录会话格式不正确，请确认包含有效的 _uid/UID。";
+    case "XUEXITONG_CREDENTIAL_STORAGE_FAILED": return "某平台本机加密会话无法读取或保存，请检查用户目录权限。";
     case "INVALID_IPC_RESPONSE": return "本机数据响应不符合协议，课程未加载。";
     case "PLATFORM_NOT_READY": return "真实平台课程读取失败；请检查账号、网络和原版运行时。";
     case "CREDENTIAL_STORAGE_FAILED": return "本机加密登录凭据无法读取或保存，请检查用户目录权限。";
@@ -510,7 +454,7 @@ export function friendlyBridgeError(value: unknown): string {
     case "XUEXITONG_TASK_ALREADY_RUNNING": return "已有心跳任务在运行，请先停止。";
     case "XUEXITONG_INVALID_PARAMETER": return "心跳参数无效，检查速度与并发范围。";
     case "XUEXITONG_INVALID_TARGET": return "任务点信息不完整，请重新读取章节任务。";
-    case "XUEXITONG_SESSION_MISSING": return "学习通会话未配置，请先登录。";
+    case "XUEXITONG_SESSION_MISSING": return "某平台会话未配置，请先登录。";
     case "XUEXITONG_TASK_NOT_RUNNING": return "当前没有运行中的心跳任务。";
   case "XUEXITONG_NO_ACTIVE_TASK": return "当前账号或课程下没有活动心跳任务，请先启动。";
     case "XUEXITONG_RUN_ID_REQUIRED": return "当前任务缺少运行 ID，请刷新课程状态后重试。";
@@ -521,207 +465,6 @@ export function friendlyBridgeError(value: unknown): string {
     case "COOKIE_IMPORT_FAILED": return "Cookie 登录组件异常或无法完成服务器核验，请运行连接诊断。";
     default: return "本机服务调用失败，请检查运行环境。";
   }
-}
-
-export async function openLegacyZhidao(): Promise<void> {
-  if (!isDesktop()) throw new Error("BRIDGE_NOT_READY");
-  try { await invoke("launch_zhidao_legacy"); }
-  catch { throw new Error("LEGACY_NOT_AVAILABLE"); }
-}
-
-/** Ephemeral QR image, never saved to localStorage or a log. */
-export type ZhidaoQrStage = "idle" | "busy" | "requesting" | "ready" | "scanned" |
-  "confirming" | "verified" | "unavailable" | "rejected" | "expired" |
-  "cancelled" | "failed" | "environment-error";
-export type ZhidaoQrState = {stage:ZhidaoQrStage;image_png_base64?:string|null;reason?:string};
-export function zhidaoQrCommand(action:"start"|"status"|"cancel"):Promise<ZhidaoQrState>{
-  const operation = ({start:"zhidao.qr.start",status:"zhidao.qr.status",
-    cancel:"zhidao.qr.cancel"} as const)[action];
-  return request<ZhidaoQrState>({operation});
-}
-
-// ---------------------------------------------------------------------------
-// 掌握度（AI 课程作业）
-//
-// 一条练习的生命周期由后端持有：start -> answer x N -> submit。
-// 掌握度本身走只读接口，不会因为"看一眼"就多建一张卷。
-// ---------------------------------------------------------------------------
-
-export type MasteryBand = "low" | "mid" | "high";
-
-export type MasteryKnowledge = {
-  knowledge_id: string;
-  name: string;
-  theme: string;
-  chapter_index?: number;
-  study_progress: number;
-  free_exam: boolean;
-  mastery: number | null;
-  band: MasteryBand | null;
-  mastery_error?: string;
-};
-
-export type MasteryCatalog = {
-  course_key: string;
-  course_id: string;
-  class_id: string;
-  course_name: string;
-  threshold: number;
-  knowledge: MasteryKnowledge[];
-  count: number;
-  pending_count: number;
-  average_mastery: number | null;
-  unreadable_count?: number;
-  verified_at: string;
-};
-
-export type MasteryQuestion = {
-  question_id: number;
-  content: string;
-  question_type: number;
-  type_name: string;
-  options: Array<{id: number; content: string; sort?: number}>;
-};
-
-export type MasteryRound = {
-  course_key: string;
-  knowledge_id: string;
-  exam_test_id: number;
-  exam_paper_id: number;
-  question_num: number;
-  questions: MasteryQuestion[];
-  high_mastery: number | null;
-  mastery: number | null;
-  mastery_change: number | null;
-  threshold: number;
-  opened_at: string;
-};
-
-export type MasteryActiveRound = {
-  knowledge_id: string;
-  exam_test_id: number;
-  exam_paper_id: number;
-  questions: MasteryQuestion[];
-  answers: Record<string, string>;
-  draft: Record<string, string | number | Array<string | number>>;
-  answered: number;
-  total: number;
-  high_mastery: number | null;
-  opened_at: string;
-  submission_state?: "draft" | "sending" | "submitted" | "unknown";
-};
-
-export type MasteryAnswerResult = {
-  knowledge_id: string;
-  question_id: string;
-  saved: boolean;
-  answered: number;
-  total: number;
-  complete: boolean;
-};
-
-export type MasteryGraded = {
-  questionId: number;
-  questionType: number;
-  graded: boolean;
-  isCorrect: boolean;
-  answers: Array<{answer: string; isCorrect: boolean}>;
-  correctOptionIds: number[];
-  correctTexts: string[];
-  analysis: string;
-};
-
-export type MasterySubmitResult = {
-  knowledge_id: string;
-  exam_test_id: number;
-  exam_paper_id: number;
-  submitted: boolean;
-  grading_pending?: boolean;
-  verification_pending?: boolean;
-  round_score: {correct: number | null; total: number; percent: number | null};
-  graded: MasteryGraded[];
-  mastery_before: {high: number | null; this_round_start: number | null};
-  mastery_after: {mastery: number; band: MasteryBand; reached_threshold: boolean} | null;
-  mastery_error: string | null;
-  high_mastery_now: number | null;
-  threshold: number;
-  reached_threshold: boolean;
-  next_round_hint: "reached" | "study_first" | "practice_more";
-  verified_at: string;
-};
-
-export function masteryCatalog(courseKey: string, withMastery = true, forceRefresh = false): Promise<MasteryCatalog> {
-  return request<MasteryCatalog>({operation: "zhidao.mastery.catalog", course_key: courseKey, with_mastery: withMastery, force_refresh: forceRefresh});
-}
-
-export function masteryStartRound(courseKey: string, knowledgeId: string): Promise<MasteryRound> {
-  return request<MasteryRound>({operation: "zhidao.mastery.round.start", course_key: courseKey, knowledge_id: knowledgeId});
-}
-
-export function masteryActiveRound(courseKey: string, knowledgeId: string): Promise<MasteryActiveRound | null> {
-  return request<MasteryActiveRound | null>({operation: "zhidao.mastery.round.active", course_key: courseKey, knowledge_id: knowledgeId});
-}
-
-export function masterySaveAnswer(
-  courseKey: string, knowledgeId: string, questionId: string | number,
-  answer: string | number | Array<string | number>,
-): Promise<MasteryAnswerResult> {
-  return request<MasteryAnswerResult>({
-    operation: "zhidao.mastery.round.answer",
-    course_key: courseKey, knowledge_id: knowledgeId,
-    question_id: String(questionId), answer,
-  });
-}
-
-export function masterySubmitRound(courseKey: string, knowledgeId: string): Promise<MasterySubmitResult> {
-  return request<MasterySubmitResult>({operation: "zhidao.mastery.round.submit", course_key: courseKey, knowledge_id: knowledgeId});
-}
-
-export function masteryDiscardRound(courseKey: string, knowledgeId: string): Promise<{knowledge_id: string; discarded: boolean}> {
-  return request<{knowledge_id: string; discarded: boolean}>({operation: "zhidao.mastery.round.discard", course_key: courseKey, knowledge_id: knowledgeId});
-}
-
-export function masteryWrongQuestions(
-  courseKey: string, knowledgeId: string, examTestId?: string,
-): Promise<{knowledge_id: string; mastery: number | null; questions: unknown[]; count: number}> {
-  return request({operation: "zhidao.mastery.wrong", course_key: courseKey, knowledge_id: knowledgeId, exam_test_id: examTestId});
-}
-
-
-export type MasteryAutoSettings = {
-  target: number; max_rounds: number; stagnation_rounds: number; max_minutes: number;
-  first_round_mode: "bank_only" | "bank_ai" | "ai_first" | "arbitrary_first";
-  max_ai_calls: number; api_key?: string;
-  use_external_bank?: boolean; external_provider_id?: string;
-  external_token_id?: string; max_external_calls?: number;
-  scope_mode?: "all" | "first_n" | "single" | "selected";
-  chapter_count?: number; chapter_indices?: number[];
-};
-export type MasteryAutoTask = {
-  knowledge_id: string; name: string; theme: string;
-  mastery: number | null; state: "pending"|"working"|"done"|"skipped";
-  rounds: number; reason: string; chapter_index?: number;
-};
-export type MasteryAutoStatus = {
-  run_id?: string; course_key?: string; course_name?: string;
-  state: "idle"|"starting"|"running"|"pausing"|"paused"|"stopping"|"stopped"|"completed"|"error"|"interrupted"|"needs_attention";
-  message?: string; total: number; processed: number; done: number; skipped: number;
-  current?: {knowledge_id:string;name:string;theme:string}|null;
-  submitting?: {knowledge_id:string;exam_test_id:number}|null;
-  blocked?: string[]; tasks: MasteryAutoTask[]; updated_at?: string;
-  chapter_total?: number; selected_chapters?: Array<{index:number;name:string;knowledge_count:number}>;
-  ai_calls?: number; ai_used?: number; ai_errors?: number;
-  bank_hits?: number; trials?: number;
-  external_calls?: number; external_hits?: number; external_misses?: number; external_errors?: number;
-};
-export function masteryAutoStart(courseKey: string, settings: MasteryAutoSettings): Promise<MasteryAutoStatus> {
-  return request<MasteryAutoStatus>({operation:"zhidao.mastery.auto.start",course_key:courseKey,settings});
-}
-export function masteryAutoStatus(courseKey: string): Promise<MasteryAutoStatus> {
-  return request<MasteryAutoStatus>({operation:"zhidao.mastery.auto.status",course_key:courseKey});
-}
-export function masteryAutoControl(courseKey: string, action: "pause"|"resume"|"stop"): Promise<MasteryAutoStatus> {
-  return request<MasteryAutoStatus>({operation:"zhidao.mastery.auto.control",course_key:courseKey,action});
 }
 
 /** Shared question-bank contracts: usable from any learning/assignment component. */
@@ -765,3 +508,226 @@ export function questionBankQuery(
   return request<QuestionBankAnswer>({operation:"questionbank.query",provider_id,question,
     ...(token_id?{token_id}:{})});
 }
+
+// ---------------------------------------------------------------------------
+// 某平台浏览器自动化
+//
+// 真正的浏览器驱动与页面操作由 Python 侧完成；前端只负责状态、控制与设置。
+// 所有响应字段都以 Python 侧返回结构为准，不在前端推测进度。
+// ---------------------------------------------------------------------------
+
+/** 头部账号卡片：姓名与头像来自已登录页面的页头，失败时留空。 */
+export type XuexitongSessionAccount = {
+  remembered:boolean;phone:string;connected:boolean;uid:string;
+  display_name:string;avatar_url:string;
+};
+
+/** 扫码登录的三态：等待扫码、已确认、二维码失效需要刷新。 */
+export type XuexitongQrState = "pending"|"confirmed"|"expired";
+export type XuexitongQrReply = {
+  state:XuexitongQrState;image:string;attempt_id:string;account?:XuexitongSessionAccount;
+};
+
+export type XuexitongQrStartReply = {state:"pending";image:string;attempt_id:string};
+
+export type XuexitongOfficialLoginOpenReply = {attempt_id:string};
+export type XuexitongOfficialLoginPollReply = {
+  state:"pending"|"confirmed"|"closed";account?:XuexitongSessionAccount;
+};
+
+/** The official page is opened by Tauri in its own child WebView, not the Python bridge. */
+export function xuexitongOfficialLoginOpen():Promise<XuexitongOfficialLoginOpenReply>{
+  return invoke<XuexitongOfficialLoginOpenReply>("studyflow_official_login_open");
+}
+
+export function xuexitongOfficialLoginPoll(attemptId:string):Promise<XuexitongOfficialLoginPollReply>{
+  return invoke<XuexitongOfficialLoginPollReply>("studyflow_official_login_poll",{attemptId});
+}
+
+export function xuexitongOfficialLoginCancel(attemptId:string):Promise<void>{
+  return invoke<void>("studyflow_official_login_cancel",{attemptId});
+}
+
+export type XuexitongBrowserStatus = {
+  running:boolean;port:number;url:string|null;browser:string|null;
+  profile_dir:string;message:string;
+};
+
+export type XuexitongAutomationState = "idle"|"running"|"paused"|"stopping"|"done"|"error";
+
+export type XuexitongTaskMode = "all"|"document"|"quiz";
+
+export type XuexitongAutomationOptions = {
+  playback_speed?:number;auto_video?:boolean;auto_document?:boolean;
+  quiz_mode?:"off"|"assist"|"auto";
+  /** 任务类型：习题模式只做章节测验与练习，其余过滤媒体与文档任务点。 */
+  task_mode?:XuexitongTaskMode;
+  /** 独立章节并发数；每个章节在自己的浏览器标签页中执行。 */
+  concurrency?:number;
+  /** 无窗口刷课：仅媒体/文档任务可用，含习题的任务会被后端强制关闭。 */
+  windowless?:boolean;
+  skip_completed?:boolean;
+  verify_after_run?:boolean;
+};
+
+export type XuexitongAutomationStats = {
+  chapters_done:number;tasks_done:number;quizzes_done:number;skipped:number;
+};
+
+/** 一个视频/音频任务点的实时进度；并发章节各自维护一行。 */
+export type XuexitongAutomationMedia = {
+  id:string;chapter_id:string;chapter:string;label:string;kind:string;
+  index:number;total:number;progress:number;state:string;
+};
+
+/** 涓€涓珷鑺傜殑鐙珛鐘舵€侊紱骞跺彂鏃跺悇鑷帹杩涳紝涓嶄簰鐩歌鐩栥€?*/
+export type XuexitongAutomationChapter = {
+  id:string;title:string;index:number;state:string;message:string;
+  task_index:number;task_total:number;task_kind:string;progress:number;
+  media_total:number;media_done:number;started_at:string;finished_at:string;
+};
+
+export type XuexitongAutomationStatus = {
+  run_id:string|null;state:XuexitongAutomationState;
+  course_id:string|null;course_title:string|null;chapter_title:string|null;
+  task_index:number;task_total:number;task_kind:string;task_progress:number;
+  media?:XuexitongAutomationMedia[];
+  chapters?:XuexitongAutomationChapter[];
+  concurrency?:number;
+  current_url:string|null;started_at:string|null;finished_at:string|null;message:string;
+  stats:XuexitongAutomationStats;
+  task_mode?:XuexitongTaskMode|"";error?:string;
+};
+
+export type XuexitongAutomationLogEntry = {at:string;level:string;message:string};
+
+export type XuexitongAiProtocol = "openai";
+
+/** 已配置的提供商；api_key 只在上行时出现，后端不会回传。 */
+export type XuexitongAiProvider = {
+  id:string;label:string;base_url:string;protocol:XuexitongAiProtocol;
+  models:string[];has_api_key:boolean;
+};
+
+/** 只读预置提供商：用户点「添加」后变成 providers 里的一条。 */
+export type XuexitongAiPreset = {
+  id:string;label:string;base_url:string;protocol:XuexitongAiProtocol;models:string[];
+};
+
+export type XuexitongAiSettings = {
+  enabled:boolean;
+  provider_id:string;
+  model:string;
+  has_api_key:boolean;
+  providers:XuexitongAiProvider[];
+  presets:XuexitongAiPreset[];
+};
+
+/** api_key 省略或空串表示保留该提供商已存的密钥。 */
+export type XuexitongAiProviderInput = {
+  id:string;label:string;base_url:string;protocol?:XuexitongAiProtocol;
+  models:string[];api_key?:string;
+};
+export type XuexitongAiModelSource = Pick<XuexitongAiProviderInput,"id"|"base_url"|"protocol"|"api_key">;
+/** 连通性测试额外带一个模型；不填则用提供商默认模型。 */
+export type XuexitongAiTestSource = XuexitongAiModelSource & {model?:string};
+export type XuexitongAiSettingsInput = {
+  enabled:boolean;provider_id:string;model:string;providers:XuexitongAiProviderInput[];
+};
+
+export type XuexitongAutomationStartInput = {
+  course_id?:string;chapter_id?:string;options?:XuexitongAutomationOptions;
+};
+
+export function xuexitongSessionAccount():Promise<XuexitongSessionAccount>{
+  return request<XuexitongSessionAccount>({operation:"xuexitong.session.account"});
+}
+
+export function xuexitongSessionProfile(refresh = false):Promise<XuexitongSessionAccount>{
+  return request<XuexitongSessionAccount>({operation:"xuexitong.session.profile",
+    ...(refresh?{refresh}:{})});
+}
+
+export function xuexitongQrStart():Promise<XuexitongQrStartReply>{
+  return request<XuexitongQrStartReply>({operation:"xuexitong.session.qr.start"});
+}
+
+export function xuexitongQrPoll(attempt_id:string):Promise<XuexitongQrReply>{
+  return request<XuexitongQrReply>({operation:"xuexitong.session.qr.poll",attempt_id});
+}
+
+export async function xuexitongQrCancel(attempt_id:string):Promise<void>{
+  await request<{cancelled:boolean}>({operation:"xuexitong.session.qr.cancel",attempt_id});
+}
+
+export type XuexitongQuizAnswerResult = {
+  mode:string;status:string;answered:number;total:number;reason:string;
+};
+
+export function xuexitongQuizAnswer(mode:"assist"|"auto"="assist"):Promise<XuexitongQuizAnswerResult>{
+  return request<XuexitongQuizAnswerResult>({operation:"xuexitong.quiz.answer",mode});
+}
+
+export function xuexitongBrowserStatus():Promise<XuexitongBrowserStatus>{
+  return request<XuexitongBrowserStatus>({operation:"xuexitong.browser.status"});
+}
+
+export function xuexitongBrowserLaunch(url?:string):Promise<XuexitongBrowserStatus>{
+  return request<XuexitongBrowserStatus>({operation:"xuexitong.browser.launch",...(url?{url}:{})});
+}
+
+export function xuexitongBrowserLoginCheck():Promise<{logged_in:boolean|null}>{
+  return request<{logged_in:boolean|null}>({operation:"xuexitong.browser.login_check"});
+}
+
+export function xuexitongBrowserOpen(url:string):Promise<{opened:boolean}>{
+  return request<{opened:boolean}>({operation:"xuexitong.browser.open",url});
+}
+
+export function xuexitongBrowserClose():Promise<{closed:boolean}>{
+  return request<{closed:boolean}>({operation:"xuexitong.browser.close"});
+}
+
+export function xuexitongAutomationStart(input:XuexitongAutomationStartInput = {}):Promise<{run_id:string}>{
+  return request<{run_id:string}>({operation:"xuexitong.automation.start",...input});
+}
+
+export function xuexitongAutomationStatus():Promise<XuexitongAutomationStatus>{
+  return request<XuexitongAutomationStatus>({operation:"xuexitong.automation.status"});
+}
+
+export function xuexitongAutomationControl(action:"pause"|"resume"|"stop",runId?:string):Promise<{state:string}>{
+  const operation = ({pause:"xuexitong.automation.pause",resume:"xuexitong.automation.resume",
+    stop:"xuexitong.automation.stop"} as const)[action];
+  return request<{state:string}>({operation,...(runId?{run_id:runId}:{})});
+}
+
+export function xuexitongAutomationLogs(limit?:number):Promise<{entries:XuexitongAutomationLogEntry[];run_id?:string|null}>{
+  return request<{entries:XuexitongAutomationLogEntry[];run_id?:string|null}>({operation:"xuexitong.automation.logs",
+    ...(limit?{limit}:{})});
+}
+
+export function xuexitongAiSettingsGet():Promise<XuexitongAiSettings>{
+  return request<XuexitongAiSettings>({operation:"xuexitong.ai.settings.get"});
+}
+
+export function xuexitongAiModelsList(provider:XuexitongAiModelSource):Promise<{models:string[]}>{
+  return request<{models:string[]}>({operation:"xuexitong.ai.models.list",provider});
+}
+
+export function xuexitongAiTest(provider:XuexitongAiTestSource):Promise<{model:string;latency_ms:number;reply:string}>{
+  return request<{model:string;latency_ms:number;reply:string}>({operation:"xuexitong.ai.test",provider});
+}
+
+export function xuexitongAiSettingsSave(settings:XuexitongAiSettingsInput):Promise<XuexitongAiSettings>{
+  return request<XuexitongAiSettings>({operation:"xuexitong.ai.settings.save",settings});
+}
+
+export function xuexitongCacheStatus():Promise<XuexitongCacheStatus>{
+  return request<XuexitongCacheStatus>({operation:"xuexitong.cache.get"});
+}
+
+export function xuexitongCacheClear():Promise<XuexitongCacheClearResult>{
+  return request<XuexitongCacheClearResult>({operation:"xuexitong.cache.clear"});
+}
+

@@ -1,4 +1,4 @@
-# 学序 StudyFlow 0.1.1-rc.36｜公开 GitHub 代理与可信断点续传
+# prismxxt StudyFlow 0.1.1-rc.36｜公开 GitHub 代理与可信断点续传
 
 ## 本版更新
 - 默认使用 GitHub Releases 官方 API 获取版本、日志及 SHA-256，**仅代理公开安装包文件下载**，不代理用户账号、Cookie、令牌、课程数据。

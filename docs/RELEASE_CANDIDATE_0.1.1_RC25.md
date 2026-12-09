@@ -1,4 +1,4 @@
-# 学序 StudyFlow 0.1.1-rc.25｜知到按章节并行修复
+# prismxxt StudyFlow 0.1.1-rc.25｜知到按章节并行修复
 
 ## 修复双路仅运行一项
 

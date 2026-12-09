@@ -12,12 +12,14 @@ from urllib.parse import urlparse
 
 from . import updater, update_sources
 
+from studyflow.core import paths as app_paths
+
 # RC-only release line: new installations follow beta; persisted user preferences win.
 DEFAULTS = {"channel": "beta", "mode": "download", "source": "auto", "fallback": True}
 
 
 def home() -> Path:
-    return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "StudyFlow" / "updates"
+    return app_paths.data_root() / "updates"
 
 
 def _validated(value: object) -> dict:
@@ -128,7 +130,7 @@ def download(current: str, version: str) -> dict:
     if asset is None:
         raise updater.UpdateError("UPDATE_ASSET_UNAVAILABLE", "Update asset unavailable")
     url, checksum = asset
-    target = home() / ("StudyFlow-" + version.lstrip("v") + "-x64-setup.exe")
+    target = home() / ("prismxxt-" + version.lstrip("v") + "-x64-setup.exe")
     if target.is_symlink():
         raise ValueError("UPDATE_ASSET_UNAVAILABLE")
     try:

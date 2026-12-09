@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -76,6 +76,53 @@ def _course_ids(course_key: str) -> tuple[str, str, str]:
     return tuple(course_key.split(":"))
 
 
+# Match the CSP and IPC cover contract; do not upgrade arbitrary HTTP origins.
+_COVER_HTTP_HOST = "p.ananas.chaoxing.com"
+_COVER_AUTHORITY = re.compile(
+    r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*"
+    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.?(?::[0-9]+)?", re.ASCII | re.IGNORECASE,
+)
+_COVER_MARKERS = ".course-cover, .course-img, .course-image, .cover, .Mcon1img"
+_COVER_BACKGROUND_URL = re.compile(
+    r"""(?:^|;)\s*background(?:-image)?\s*:\s*url\(\s*(?:"([^"]+)"|'([^']+)'|([^'"\s()]+))\s*\)""",
+    re.IGNORECASE,
+)
+
+
+def _absolute_image(value: str) -> str:
+    """Return a displayable HTTPS image URL, or empty for unsupported inputs."""
+    url = value.strip(" ")
+    if url.startswith("//"):
+        url = "https:" + url
+    if not url.lower().startswith(("https://", "http://")) or re.search(
+        r"[\s\x00-\x1f\x7f\x85\ufeff\ud800-\udfff<>\"'\\]|%(?![a-fA-F0-9]{2})", url
+    ):
+        return ""
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return ""
+    if not _COVER_AUTHORITY.fullmatch(parts.netloc) or not parts.path.lstrip("/") or port == 0:
+        return ""
+    if parts.scheme == "http":
+        if parts.hostname != _COVER_HTTP_HOST or port not in (None, 80):
+            return ""
+        url = parts._replace(scheme="https", netloc=_COVER_HTTP_HOST).geturl()
+    else:
+        url = "https://" + url[len("https://"):]
+    # The frontend IPC accepts at most 500 UTF-16 units after the scheme.
+    return url if len(url[len("https://"):].encode("utf-16-le")) <= 1000 else ""
+
+
+def _cover_background(node: Any) -> str:
+    for match in _COVER_BACKGROUND_URL.finditer(str(node.get("style") or "")):
+        url = _absolute_image(next(group for group in match.groups() if group is not None))
+        if url:
+            return url
+    return ""
+
+
 def _embedded_marg(text: str) -> dict[str, Any] | None:
     """Decode a JSON object assigned to mArg without truncating nested braces.
 
@@ -107,7 +154,46 @@ class XuexitongAdapter:
             return _checked(response)
 
     @staticmethod
-    def _parse_courses(html: str, seen: set[str]) -> list[Course]:
+    def _cover_url(item: Any) -> str:
+        """Read cover markup before considering unlabelled course-link images."""
+        def image_url(node: Any) -> str:
+            for attr in ("data-src", "data-original", "src", "imagedata"):
+                url = _absolute_image(str(node.get(attr) or ""))
+                if url:
+                    return url
+            return ""
+
+        for cover in item.select(_COVER_MARKERS):
+            images = [cover] if cover.name == "img" else cover.select("img")
+            for image in images:
+                url = image_url(image)
+                if url:
+                    return url
+            for node in [cover, *cover.select("[style]")]:
+                url = _cover_background(node)
+                if url:
+                    return url
+
+        url = _cover_background(item)
+        if url:
+            return url
+        # Older/minimal cards may use no cover class. Consider the course entry link,
+        # not arbitrary images elsewhere in the card (e.g. teacher avatars or badges).
+        for link in item.select("a[href]"):
+            if not re.search(r"(?:[?&])cpi=[0-9]+(?:&|$)", link["href"]):
+                continue
+            images = link.select("img")
+            if len(images) == 1:
+                url = image_url(images[0])
+                if url:
+                    return url
+            url = _cover_background(link)
+            if url:
+                return url
+        return ""
+
+    @classmethod
+    def _parse_courses(cls, html: str, seen: set[str]) -> list[Course]:
         """Parse only server-returned courses; deduplicate across folders."""
         soup = BeautifulSoup(html, "html.parser")
         courses: list[Course] = []
@@ -135,7 +221,8 @@ class XuexitongAdapter:
             if not title or key in seen:
                 continue
             seen.add(key)
-            courses.append(Course(platform=Platform.XUEXITONG, course_id=key, title=title))
+            courses.append(Course(platform=Platform.XUEXITONG, course_id=key, title=title,
+                                  cover_url=cls._cover_url(item)))
         return courses
 
     def list_courses(self) -> list[Course]:
@@ -168,32 +255,53 @@ class XuexitongAdapter:
                     courses.extend(self._parse_courses(_checked(response), seen))
         return courses
 
-    def list_chapters(self, course_key: str, *, session: requests.Session | None = None) -> list[dict[str, Any]]:
+    @staticmethod
+    def _chapter_catalog(course_key: str, session: requests.Session) -> BeautifulSoup:
         course_id, clazz_id, cpi = _course_ids(course_key)
-        owned = session is None
-        session = session or _session()
-        try:
-            response = session.get(CHAPTERS_URL, params={"courseid": course_id, "clazzid": clazz_id, "cpi": cpi, "ut": "s"}, timeout=(5, 14), allow_redirects=False)
-            html = _checked(response)
-            soup = BeautifulSoup(html, "html.parser")
-            result = []
-            seen = set()
-            for item in soup.select("div.chapter_unit li"):
-                node = item.select_one("div[id^=cur]")
-                title_node = item.select_one("a.clicktitle")
-                chapter_id = (node.get("id") or "")[3:] if node else ""
-                if not chapter_id.isdigit() or chapter_id in seen:
-                    continue
-                seen.add(chapter_id)
-                status = item.get_text(" ", strip=True)
-                result.append({
-                    "id": chapter_id, "title": (title_node.get_text(" ", strip=True) if title_node else f"章节 {len(result) + 1}")[:180],
-                    "completed": "已完成" in status, "locked": "解锁" in status and "未解锁" in status,
-                })
+        response = session.get(CHAPTERS_URL, params={
+            "courseid": course_id, "clazzid": clazz_id, "cpi": cpi, "ut": "s",
+        }, timeout=(5, 14), allow_redirects=False)
+        return BeautifulSoup(_checked(response), "html.parser")
+
+    @staticmethod
+    def _parse_chapters(soup: BeautifulSoup) -> list[dict[str, Any]]:
+        result = []
+        seen = set()
+
+        def add(item: Any, unit: str) -> None:
+            node = item.select_one("div[id^=cur]")
+            title_node = item.select_one("a.clicktitle")
+            chapter_id = (node.get("id") or "")[3:] if node else ""
+            if not chapter_id.isdigit() or chapter_id in seen:
+                return
+            seen.add(chapter_id)
+            status = item.get_text(" ", strip=True)
+            result.append({
+                "id": chapter_id, "title": (title_node.get_text(" ", strip=True) if title_node else f"章节 {len(result) + 1}")[:180],
+                "completed": "已完成" in status, "locked": "解锁" in status and "未解锁" in status,
+                "unit": unit,
+            })
+
+        units = soup.select("div.chapter_unit")
+        if units:
+            for unit in units:
+                heading = unit.select_one(".chapter_item .clicktitle")
+                if heading is not None and heading.find_parent("li") is not None:
+                    heading = None
+                unit_title = heading.get_text(" ", strip=True)[:80] if heading else ""
+                for item in unit.select("li"):
+                    add(item, unit_title)
             return result
-        finally:
-            if owned:
-                session.close()
+        for item in soup.select("div.chapter_unit li"):
+            add(item, "")
+        return result
+
+    def list_chapters(self, course_key: str, *, session: requests.Session | None = None) -> list[dict[str, Any]]:
+        _course_ids(course_key)
+        if session is not None:
+            return self._parse_chapters(self._chapter_catalog(course_key, session))
+        with _session() as owned:
+            return self._parse_chapters(self._chapter_catalog(course_key, owned))
 
     def list_chapter_tasks(self, course_key: str, chapter_id: str) -> list[dict[str, Any]]:
         """Read one real chapter's task cards without requesting media tokens.
@@ -201,7 +309,7 @@ class XuexitongAdapter:
         This is a bounded, course-scoped metadata operation. It neither
         starts playback nor sends learning-progress reports.
         """
-        course_id, clazz_id, cpi = _course_ids(course_key)
+        _course_ids(course_key)
         if not isinstance(chapter_id, str) or not re.fullmatch(r"[0-9]{1,24}", chapter_id):
             raise ValueError("INVALID_XUEXITONG_CHAPTER")
         with _session() as session:
@@ -211,48 +319,106 @@ class XuexitongAdapter:
                 raise LookupError("XUEXITONG_CHAPTER_NOT_FOUND")
             if target["locked"]:
                 return []
-            result: list[dict[str, Any]] = []
-            seen: set[str] = set()
-            for card_num in range(7):
-                response = session.get(
-                    CARDS_URL,
-                    params={
-                        "clazzid": clazz_id, "courseid": course_id, "knowledgeid": chapter_id,
-                        "ut": "s", "cpi": cpi, "v": "2025-0424-1038-3",
-                        "mooc2": 1, "num": card_num,
-                    },
-                    timeout=(5, 12), allow_redirects=False,
-                )
-                if response.status_code != 200 or response.is_redirect:
-                    raise RuntimeError("XUEXITONG_CARDS_UNAVAILABLE")
-                data = _embedded_marg(_checked(response))
-                if not data:
+            return self._read_chapter_tasks(course_key, chapter_id, session)
+
+    @staticmethod
+    def _read_chapter_tasks(course_key: str, chapter_id: str, session: requests.Session,
+                            *, confirmed_pending_only: bool = False) -> list[dict[str, Any]]:
+        course_id, clazz_id, cpi = _course_ids(course_key)
+        result: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for card_num in range(7):
+            response = session.get(
+                CARDS_URL,
+                params={
+                    "clazzid": clazz_id, "courseid": course_id, "knowledgeid": chapter_id,
+                    "ut": "s", "cpi": cpi, "v": "2025-0424-1038-3",
+                    "mooc2": 1, "num": card_num,
+                },
+                timeout=(5, 12), allow_redirects=False,
+            )
+            if response.status_code != 200 or response.is_redirect:
+                raise RuntimeError("XUEXITONG_CARDS_UNAVAILABLE")
+            data = _embedded_marg(_checked(response))
+            if not data:
+                continue
+            # Shared decoder also handles mArg.defaults / mArg.data cards.
+            for index, card in enumerate(iter_attachments(data)):
+                normalized = normalize_card_fields(card)
+                kind = normalized["type"]
+                if kind not in CATALOG_KINDS:
                     continue
-                # Shared decoder also handles mArg.defaults / mArg.data cards.
-                for index, card in enumerate(iter_attachments(data)):
-                    normalized = normalize_card_fields(card)
-                    kind = normalized["type"]
-                    if kind not in CATALOG_KINDS:
-                        continue
-                    prop = card.get("property")
-                    if not isinstance(prop, dict):
-                        prop = {}
-                    # Preserve large server IDs as strings; never convert them to JS numbers.
-                    identifier = (normalized["job_id"] or
-                                  str(prop.get("_jobid") or prop.get("mid") or
-                                      normalized["object_id"] or f"{card_num}-{index}"))[:160]
-                    key = kind + ":" + identifier
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    result.append({
-                        "id": key,
-                        "type": kind,
-                        "title": normalized["title"],
-                        "chapter_id": chapter_id,
-                        "completed": normalized["completed"],
-                    })
-            return result
+                prop = card.get("property")
+                if not isinstance(prop, dict):
+                    prop = {}
+                if confirmed_pending_only and (normalized["completed"] is not False
+                        or card.get("job") is False or not (normalized["job_id"] or prop.get("_jobid"))):
+                    continue
+                # Preserve large server IDs as strings; never convert them to JS numbers.
+                identifier = (normalized["job_id"] or
+                              str(prop.get("_jobid") or prop.get("mid") or
+                                  normalized["object_id"] or f"{card_num}-{index}"))[:160]
+                key = kind + ":" + identifier
+                if key in seen:
+                    continue
+                seen.add(key)
+                result.append({
+                    "id": key,
+                    "type": kind,
+                    "title": normalized["title"],
+                    "chapter_id": chapter_id,
+                    "completed": normalized["completed"],
+                })
+        return result
+
+    @staticmethod
+    def _official_pending(soup: BeautifulSoup) -> int | None:
+        # A labelled course-wide ratio includes task types a card scan may miss.
+        for section in soup.select("div.chapter_unit"):
+            section.decompose()
+        values = {tuple(map(int, match)) for match in re.findall(
+            r"(?:已完成\s*任务点|任务点进度)\s*[:：]?\s*([0-9]{1,6})\s*[/／]\s*([0-9]{1,6})(?![0-9])",
+            soup.get_text(" ", strip=True),
+        )}
+        if len(values) != 1:
+            return None
+        done, total = values.pop()
+        return total - done if done <= total else None
+
+    def pending_tasks(self, course_key: str, *, chapter_limit: int = 3) -> dict[str, Any]:
+        """Read the published course count or a bounded observed lower bound."""
+        _course_ids(course_key)
+        limit = max(1, min(int(chapter_limit), 8))
+        with _session() as session:
+            catalog = self._chapter_catalog(course_key, session)
+            unfinished = [item for item in self._parse_chapters(catalog)
+                          if not item["completed"] and not item["locked"]]
+            official = self._official_pending(catalog)
+            if official is not None:
+                return {"pending": official, "tasks": [], "checked_chapters": 0,
+                        "pending_chapters": None, "truncated": False, "errors": 0,
+                        "source": "course_counter"}
+            tasks: list[dict[str, Any]] = []
+            checked = errors = pending = 0
+            for chapter in unfinished[:limit]:
+                try:
+                    found = self._read_chapter_tasks(course_key, chapter["id"], session,
+                                                         confirmed_pending_only=True)
+                except requests.RequestException:
+                    errors += 1
+                    break
+                except (RuntimeError, LookupError) as exc:
+                    errors += 1
+                    if str(exc) == "XUEXITONG_SESSION_EXPIRED":
+                        break
+                    continue
+                checked += 1
+                pending += len(found)
+                tasks.extend({**task, "chapter_title": chapter["title"]}
+                             for task in found[:max(0, 20 - len(tasks))])
+        return {"pending": pending, "tasks": tasks, "checked_chapters": checked,
+                "pending_chapters": len(unfinished), "truncated": True, "errors": errors,
+                "source": "chapter_scan"}
 
     def list_video_tasks(self, course_key: str) -> list[VideoTask]:
         course_id, clazz_id, cpi = _course_ids(course_key)

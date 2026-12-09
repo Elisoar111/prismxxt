@@ -1,9 +1,9 @@
 # Disposable install/upgrade/uninstall smoke; no account or platform requests.
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$installers = @(Get-ChildItem (Join-Path $repo 'src-tauri/target/release/bundle/nsis') -Filter '*.exe')
-if ($installers.Count -ne 1) { throw 'Expected exactly one NSIS installer' }
-$root = Join-Path ([IO.Path]::GetTempPath()) ('StudyFlowSmoke-' + [guid]::NewGuid().ToString('N'))
+$installers = @(Get-ChildItem (Join-Path $repo 'src-tauri/target/release/bundle/inno') -Filter 'prismxxt-*-x64-setup.exe')
+if ($installers.Count -ne 1) { throw 'Expected exactly one Inno Setup installer' }
+$root = Join-Path ([IO.Path]::GetTempPath()) ('prismxxtSmoke-' + [guid]::NewGuid().ToString('N'))
 $markerDirectory = Join-Path $env:LOCALAPPDATA 'StudyFlow'
 # Nonempty synthetic fixtures in real per-user settings folders catch accidental
 # recursive deletion without storing or inspecting real account data.
@@ -36,7 +36,7 @@ $app = $null
 $bridgeLockHolder = $null
 $oldPath = $env:PATH
 $oldYktHome = $env:YKT_HOME
-$probeYktHome = Join-Path ([IO.Path]::GetTempPath()) ('StudyFlowYktSmoke-' + [guid]::NewGuid().ToString('N'))
+$probeYktHome = Join-Path ([IO.Path]::GetTempPath()) ('prismxxtYktSmoke-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $probeYktHome | Out-Null
 try {
     # Prove the bundled sidecar works without a machine-wide Python installation.
@@ -55,9 +55,9 @@ try {
             throw 'Verified previous release installer is missing'
         }
         Write-Host '[UPGRADE] Installing previously published RC before current candidate.'
-        $priorSetup = Start-Process -FilePath $previousInstaller -ArgumentList @('/S', "/D=$root") -Wait -PassThru
+        $priorSetup = Start-Process -FilePath $previousInstaller -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$root") -Wait -PassThru
         if ($priorSetup.ExitCode -ne 0) { throw "Previous RC install failed: $($priorSetup.ExitCode)" }
-        if (-not (Test-Path -LiteralPath (Join-Path $root 'bin/studyflow-bridge.exe'))) {
+        if (-not (Test-Path -LiteralPath (Join-Path $root 'bin/studyflow-bridge/studyflow-bridge.exe'))) {
             throw 'Previous release installer did not install its bundled runtime'
         }
         Assert-AdditionalDataPreserved
@@ -69,21 +69,17 @@ try {
         $phases = @('fresh-install','same-version-reinstall')
     }
     foreach ($phase in $phases) {
-        $setup = Start-Process -FilePath $installers[0].FullName -ArgumentList @('/S', "/D=$root") -Wait -PassThru
-        if ($setup.ExitCode -ne 0) { throw "NSIS $phase failed: $($setup.ExitCode)" }
-        $bridge = Join-Path $root 'bin/studyflow-bridge.exe'
+        $setup = Start-Process -FilePath $installers[0].FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$root") -Wait -PassThru
+        if ($setup.ExitCode -ne 0) { throw "Inno Setup $phase failed: $($setup.ExitCode)" }
+        $bridge = Join-Path $root 'bin/studyflow-bridge/studyflow-bridge.exe'
         if (-not (Test-Path -LiteralPath $bridge)) { throw 'Installed bundled Python sidecar missing' }
-        & $bridge --zhidao-env-check
-        if ($LASTEXITCODE -ne 0) { throw 'Installed ZHS runtime failed' }
-        & $bridge --zhidao-login-env-check
-        if ($LASTEXITCODE -ne 0) { throw 'Installed ZHS fresh Unicode profile login initialization failed' }
-        & $bridge --yuketang-env-check
-        if ($LASTEXITCODE -ne 0) { throw 'Installed Rain Classroom runtime failed' }
+        & $bridge --xuexitong-env-check
+        if ($LASTEXITCODE -ne 0) { throw 'Installed Xuexitong automation runtime failed' }
         $ping = Invoke-InstalledJsonlProbe '{"id":"installed-smoke","version":1,"operation":"ping"}'
         if (-not $ping.ok -or $ping.id -cne 'installed-smoke' -or $ping.data.service -cne 'studyflow') {
             throw 'Installed JSONL response failed'
         }
-        # StudyFlow's Xuexitong adapter must be present inside the packaged
+        # prismxxt's Xuexitong adapter must be present inside the packaged
         # sidecar. These are local read-only checks; no login or learning
         # progress requests are made against the platform.
         $xxtSettings = Invoke-InstalledJsonlProbe '{"id":"installed-xxt-settings","version":1,"operation":"xuexitong.settings.get"}'
@@ -99,33 +95,7 @@ try {
             $xxtStatus.data.PSObject.Properties.Name -notcontains 'heartbeats') {
             throw 'Installed Xuexitong status IPC adapter failed'
         }
-        $zhidao = Invoke-InstalledJsonlProbe '{"id":"installed-zhidao","version":1,"operation":"zhidao.player.settings.get"}'
-        if (-not $zhidao.ok -or $zhidao.data.speed -notin @('1','1.25','1.5','2')) {
-            throw 'Installed Zhidao settings adapter failed'
-        }
-        # Pair the native Rust allowlist test with the installed Python handler.
-        # A course-scoped read must work without altering user settings.
-        $zhsKey = 'a' * 64
-        $zhsSettings = Invoke-InstalledJsonlProbe ('{"id":"installed-zhs","version":1,"operation":"zhidao.zhs.settings.get","course_key":"' + $zhsKey + '"}')
-        if (-not $zhsSettings.ok -or $zhsSettings.id -cne 'installed-zhs' -or
-            $zhsSettings.data.speed -lt 1 -or $zhsSettings.data.speed -gt 2) {
-            throw 'Installed ZHS course settings IPC adapter failed'
-        }
-        $yuketang = Invoke-InstalledJsonlProbe '{"id":"installed-yuketang","version":1,"operation":"yuketang.settings.get"}'
-        $expectedFields = @(
-            'video_speed','heartbeat_interval','max_concurrent_videos','completion_threshold',
-            'skip_completed','use_concurrent','test_mode','test_video_count','auto_richtext',
-            'debug','richtext_stay_seconds','richtext_skip_delay'
-        )
-        if (-not $yuketang.ok -or $yuketang.id -cne 'installed-yuketang') {
-            throw 'Installed Rain Classroom settings adapter failed'
-        }
-        foreach ($field in $expectedFields) {
-            if ($yuketang.data.PSObject.Properties.Name -notcontains $field) {
-                throw "Installed Rain Classroom setting is missing: $field"
-            }
-        }
-        if ([IO.File]::ReadAllText($marker) -cne 'preserve-user-data') { throw 'Install/upgrade changed StudyFlow user data' }
+        if ([IO.File]::ReadAllText($marker) -cne 'preserve-user-data') { throw 'Install/upgrade changed prismxxt user data' }
         Assert-AdditionalDataPreserved
         if ([IO.File]::ReadAllText($legacyInstallMarker) -cne 'preserve-original-zhs-install' -or
             [IO.File]::ReadAllText($legacyDataMarker) -cne 'preserve-original-zhs-data') {
@@ -152,7 +122,7 @@ try {
         throw 'Blocked installer changed the in-use Python bridge'
     }
     if ([IO.File]::ReadAllText($marker) -cne 'preserve-user-data') {
-        throw 'Blocked upgrade changed StudyFlow user data'
+        throw 'Blocked upgrade changed prismxxt user data'
     }
     Assert-AdditionalDataPreserved
     $bridgeLockHolder.StandardInput.Close()
@@ -166,7 +136,7 @@ try {
     if ($retried.ExitCode -ne 0) { throw "Upgrade retry after bridge exit failed: $($retried.ExitCode)" }
     if (-not (Test-Path -LiteralPath $bridge)) { throw 'Bridge missing after successful upgrade retry' }
     if ([IO.File]::ReadAllText($marker) -cne 'preserve-user-data') {
-        throw 'Upgrade retry changed StudyFlow user data'
+        throw 'Upgrade retry changed prismxxt user data'
     }
     Assert-AdditionalDataPreserved
 
@@ -174,8 +144,8 @@ try {
     $env:PATH = $oldPath
     if ($null -eq $oldYktHome) { Remove-Item Env:YKT_HOME -ErrorAction SilentlyContinue }
     else { $env:YKT_HOME = $oldYktHome }
-    $executable = Join-Path $root 'studyflow.exe'
-    # The default window close hides StudyFlow to its tray, by design.
+    $executable = Join-Path $root 'prismxxt.exe'
+    # The default window close hides prismxxt to its tray, by design.
     # For package smoke checks, explicitly opt into the same graceful
     # shutdown path as the tray's "Quit" action. Never force-kill the EXE.
     $app = Start-Process -FilePath $executable -ArgumentList @('--exit-on-close') -PassThru
@@ -209,10 +179,10 @@ try {
         # Only diagnostic enumeration: do not kill other processes to hide a
         # desktop lifecycle regression from the release gate.
         Get-CimInstance Win32_Process |
-            Where-Object { $_.Name -in @('studyflow.exe','studyflow-bridge.exe') } |
+            Where-Object { $_.Name -in @('prismxxt.exe','studyflow-bridge.exe') } |
             Select-Object ProcessId,ParentProcessId,Name |
             Format-Table -Wrap | Out-String | Write-Host
-        throw "StudyFlow did not exit gracefully after 30 seconds (closeRequested=$closeRequested)"
+        throw "prismxxt did not exit gracefully after 30 seconds (closeRequested=$closeRequested)"
     }
     Write-Host "[SHUTDOWN] Desktop app exited after normal close; code=$($app.ExitCode)"
     $app.Dispose()
@@ -231,13 +201,13 @@ try {
             Start-Sleep -Milliseconds 250
         }
     }
-    if (-not $bridgeReleased) { throw 'StudyFlow background bridge was not released after normal exit' }
+    if (-not $bridgeReleased) { throw 'prismxxt background bridge was not released after normal exit' }
 
-    $uninstaller = Join-Path $root 'uninstall.exe'
-    if (-not (Test-Path -LiteralPath $uninstaller)) { throw 'NSIS uninstaller missing' }
-    $remove = Start-Process -FilePath $uninstaller -ArgumentList @('/S', "_?=$root") -Wait -PassThru
-    if ($remove.ExitCode -ne 0) { throw "NSIS uninstall failed: exit code $($remove.ExitCode)" }
-    if ([IO.File]::ReadAllText($marker) -cne 'preserve-user-data') { throw 'Uninstall changed StudyFlow user data' }
+    $uninstaller = Join-Path $root 'unins000.exe'
+    if (-not (Test-Path -LiteralPath $uninstaller)) { throw 'Inno Setup uninstaller missing' }
+    $remove = Start-Process -FilePath $uninstaller -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
+    if ($remove.ExitCode -ne 0) { throw "Inno Setup uninstall failed: exit code $($remove.ExitCode)" }
+    if ([IO.File]::ReadAllText($marker) -cne 'preserve-user-data') { throw 'Uninstall changed prismxxt user data' }
     Assert-AdditionalDataPreserved
     if ([IO.File]::ReadAllText($legacyInstallMarker) -cne 'preserve-original-zhs-install' -or
         [IO.File]::ReadAllText($legacyDataMarker) -cne 'preserve-original-zhs-data') {
@@ -246,7 +216,7 @@ try {
     if ($previousInstaller) {
         Write-Host '[UPGRADE-PROVEN] Verified official preceding RC -> current candidate, then same-version reinstall.'
     }
-    Write-Host '[READY] NSIS install, upgrade, installed runtimes, app launch, uninstall and data marker preserved.'
+    Write-Host '[READY] Inno Setup install, upgrade, installed runtimes, app launch, uninstall and data marker preserved.'
 } finally {
     $env:PATH = $oldPath
     if ($null -eq $oldYktHome) { Remove-Item Env:YKT_HOME -ErrorAction SilentlyContinue }

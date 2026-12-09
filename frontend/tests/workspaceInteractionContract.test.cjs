@@ -6,11 +6,6 @@ const read=name=>fs.readFileSync(path.join(__dirname,"../src",name),"utf8");
 const app=read("App.tsx");
 const shell=read("ui/AppShell.tsx");
 
-test("UCampus participates in the shared platform header",()=>{
-  assert.match(app,/headerPlatform:Platform\|null=.*page==="platform-ucampus"\?"ucampus":null/);
-  assert.match(app,/currentPlatformStatus=\{headerPlatform\?platforms\[headerPlatform\]\.status/);
-  assert.match(app,/courseOptions=\{headerPlatform\?platforms\[headerPlatform\]\.courses/);
-});
 
 test("course search is scoped to the platform and not reset by returning to its list",()=>{
   assert.match(app,/courseQueries\[platform\]/);

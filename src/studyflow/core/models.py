@@ -4,10 +4,8 @@ from enum import Enum
 
 
 class Platform(str, Enum):
-    ZHIDAO = "zhidao"
-    YUKETANG = "yuketang"
+    # 学习通 is the only platform this build supports.
     XUEXITONG = "xuexitong"
-    UCAMPUS = "ucampus"
 
 
 @dataclass(frozen=True)
@@ -22,6 +20,7 @@ class Course:
     verified_at: str | None = None
     session_marker: str | None = None  # Opaque, session-scoped UI merge guard; never a cookie.
     progress_metric: str | None = None  # Only set for a known server-backed metric.
+    cover_url: str = ""  # Server-returned cover image; empty means the platform gave none.
 
     def __post_init__(self) -> None:
         if not self.course_id or not self.title:
@@ -42,3 +41,7 @@ class Course:
             raise ValueError("invalid session marker")
         if self.progress_percent is not None and not 0 <= self.progress_percent <= 100:
             raise ValueError("progress_percent must be in [0, 100]")
+        if not isinstance(self.cover_url, str) or len(self.cover_url) > 512:
+            raise ValueError("invalid cover_url")
+        if self.cover_url and not self.cover_url.lower().startswith(("https://", "http://")):
+            raise ValueError("cover_url must be an absolute http(s) url")

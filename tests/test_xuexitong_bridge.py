@@ -109,5 +109,65 @@ class TestHeartbeatBridge(unittest.TestCase):
         self.assertTrue(path.endswith("StudyFlow/xuexitong-heartbeat-state-v2.json"))
 
 
+class TestLoginBridge(unittest.TestCase):
+    """The three sign-in operations must reach the login service and keep its codes."""
+
+    def _dispatch(self, **extra) -> dict:
+        from studyflow.services.bridge import dispatch
+        return dispatch({"id": "login-ipc", "version": 1, **extra})
+
+    def test_session_login_routes_phone_and_password_to_the_service(self) -> None:
+        from unittest.mock import patch
+        from studyflow.services import xuexitong_login
+        with patch.object(xuexitong_login, "sign_in", return_value={
+            "connected": True, "already": False, "account": "166****0152",
+            "display_name": "张三", "uid": "405236802", "remembered": True,
+        }) as sign_in:
+            response = self._dispatch(operation="xuexitong.session.login",
+                                      phone="16656080152", password="secret", remember=True)
+        self.assertTrue(response["ok"])
+        self.assertEqual(response["data"]["uid"], "405236802")
+        sign_in.assert_called_once()
+        args, kwargs = sign_in.call_args
+        self.assertEqual(args[:2], ("16656080152", "secret"))
+        self.assertTrue(kwargs["remember"])
+        self.assertFalse(kwargs["force"])
+
+    def test_session_login_rejects_a_short_phone_without_touching_the_browser(self) -> None:
+        from unittest.mock import patch
+        from studyflow.services import xuexitong_login
+        with patch.object(xuexitong_login, "_page") as page:
+            response = self._dispatch(operation="xuexitong.session.login",
+                                      phone="1234", password="secret")
+        self.assertEqual(response, {"id": "login-ipc", "ok": False, "error": "INVALID_XUEXITONG_LOGIN"})
+        page.assert_not_called()
+
+    def test_session_login_reports_the_service_error_code(self) -> None:
+        from unittest.mock import patch
+        from studyflow.platforms.xuexitong.browser import login as browser_login
+        from studyflow.services import xuexitong_login
+        with patch.object(xuexitong_login, "sign_in",
+                          side_effect=browser_login.LoginError("XUEXITONG_LOGIN_REJECTED", "tip")):
+            response = self._dispatch(operation="xuexitong.session.login",
+                                      phone="16656080152", password="secret")
+        self.assertEqual(response["error"], "XUEXITONG_LOGIN_REJECTED")
+
+    def test_session_login_saved_and_account_are_served(self) -> None:
+        from unittest.mock import patch
+        from studyflow.services import xuexitong_login
+        with patch.object(xuexitong_login, "sign_in_saved", return_value={
+            "connected": True, "already": False, "account": "166****0152",
+            "display_name": "", "uid": "405236802", "remembered": True,
+        }):
+            saved = self._dispatch(operation="xuexitong.session.login.saved")
+        self.assertTrue(saved["ok"])
+        with patch.object(xuexitong_login, "account_payload", return_value={
+            "remembered": False, "phone": "", "connected": False, "uid": "",
+        }):
+            account = self._dispatch(operation="xuexitong.session.account")
+        self.assertEqual(account["data"], {"remembered": False, "phone": "",
+                                          "connected": False, "uid": ""})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

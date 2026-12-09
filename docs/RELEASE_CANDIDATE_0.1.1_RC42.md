@@ -1,4 +1,4 @@
-# 学序 StudyFlow 0.1.1-rc.42｜U校园真实课程 ID 被 IPC 拒绝
+# prismxxt StudyFlow 0.1.1-rc.42｜U校园真实课程 ID 被 IPC 拒绝
 
 ## 用户 Windows 截图
 进入 U校园“实验性虚构事件模块”，课程、单元已经显示，点击开始后界面提示“桌面端拒绝了此操作（IPC 白名单或参数不匹配），并非 Python sidecar 缺失”，状态停留“尚未读取”。

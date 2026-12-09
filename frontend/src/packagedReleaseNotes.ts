@@ -17,7 +17,9 @@ export function bundledReleaseNotes(current:string,previous?:string,history=fals
   for(const [path,notes] of Object.entries(documents)){
     const match=/RELEASE_CANDIDATE_(\d+(?:\.\d+){2})_RC(\d+)\.md$/.exec(path);
     if(!match||!notes.trim())continue;
-    const version=`v${match[1]}-rc.${match[2]}`;
+    const heading=(notes.split(/\r?\n/,1)[0]||"");
+    const headingVersion=/v?(\d+\.\d+\.\d+-rc\.?\d+)/i.exec(heading)?.[1];
+    const version=`v${headingVersion??`${match[1]}-rc.${match[2]}`}`;
     if(compareVersions(version,current)>0)continue;
     if(previous&&validVersion(previous)&&compareVersions(version,previous)<=0)continue;
     if(!previous&&!history&&compareVersions(version,current)!==0)continue;

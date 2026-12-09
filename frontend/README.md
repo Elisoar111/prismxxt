@@ -1,6 +1,6 @@
-# 学序 StudyFlow · React 桌面前端
+# prismxxt · React 桌面前端
 
-本目录是 **StudyFlow Windows 客户端的实际前端**（React、TypeScript、Vite、Tauri 2），不是未接线的 UI 原型。四个平台为 **知到、长江雨课堂、学习通、U校园**。原版运行器、会话、数据核验与持久化由 Rust／随安装包分发的 Python sidecar 负责；前端不代替这些模块模拟服务器学习记录。
+本目录是 **prismxxt Windows 客户端的实际前端**（React、TypeScript、Vite、Tauri 2），不是未接线的 UI 原型。四个平台为 **知到、长江雨课堂、某平台、U校园**。原版运行器、会话、数据核验与持久化由 Rust／随安装包分发的 Python sidecar 负责；前端不代替这些模块模拟服务器学习记录。
 
 ## 本地开发与测试
 
@@ -25,6 +25,7 @@ npm test
 - `src/components/UCampusProgressVerifyPanel.tsx`：U校园服务器只读进度核验；独立实验模块不属于已经验证的官方进度同步。
 - `src/presentation.ts`：区分未核验、历史缓存、服务器已核验的课程进度证据；不将本地运行状态推断为服务器完成。
 - `src/ui/foundation.css` 与平台组件样式：当前桌面界面样式基线，清理前需检查运行中组件的选择器引用。
+- `src/ui/foundation.css` + `src/ui/liquidGlass.css`：两套界面。经典「石墨绿意」为第一套；「液态玻璃」为按需启用的第二套，设置 → 通用设置或标题栏按钮可切换，带方向性高光、边缘近光、流动边缘、果冻形变和自适应明暗的本机壁纸，详见 [液态玻璃皮肤说明](../docs/LIQUID_GLASS_SKIN.md)。
 
 ## 功能与验收边界
 

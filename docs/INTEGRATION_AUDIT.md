@@ -1,4 +1,6 @@
-# 学序原功能接入审计（2026-11-14）
+> **已归档（2026-12-04）：本文记录的是已从代码中移除的平台。** prismxxt现在只支持超星学习通（xuexitong），对应源码、IPC 操作与前端页面均已删除；本文仅作历史记录保留，不代表当前能力。处置建议见 [旧平台文档处置建议](DEPRECATED_PLATFORM_DOCS.md)。
+
+# prismxxt原功能接入审计（2026-11-14）
 
 ## 审计口径
 
@@ -9,7 +11,7 @@
 
 ## 知到
 
-| 原有能力 | 学序入口/实现 | 当前状态 | 尚缺验收 |
+| 原有能力 | prismxxt入口/实现 | 当前状态 | 尚缺验收 |
 |---|---|---|---|
 | 扫码登录与刷新 | 知到专属页面、Tauri QR dialog、Python QR worker | 代码已接入 | 本人 Windows 扫码、刷新、取消及过期场景 |
 | Cookie 文本/文件导入 | 版本化 IPC、本机导入器 | 代码已接入 | 本机文件选择器与真实 Cookie 导入 |
@@ -23,7 +25,7 @@
 
 ## 长江雨课堂
 
-| 原有能力 | 学序入口/实现 | 当前状态 | 尚缺验收 |
+| 原有能力 | prismxxt入口/实现 | 当前状态 | 尚缺验收 |
 |---|---|---|---|
 | 会话配置与清除 | 雨课堂专属页面、Windows Credential Manager | 代码已接入 | 本人当前会话真实保存与验证 |
 | 连接状态 | 平台适配器只读查询 | 代码已接入 | 登录有效/过期/错误会话场景 |
@@ -39,7 +41,7 @@
 当前上游 `main.py` 读取的非凭据设置共 12 项，均映射到雨课堂页面及类型定义：
 `VIDEO_SPEED`、`HEARTBEAT_INTERVAL`、`MAX_CONCURRENT_VIDEOS`、`COMPLETION_THRESHOLD`、`SKIP_COMPLETED`、`USE_CONCURRENT`、`TEST_MODE`、`TEST_VIDEO_COUNT`、`AUTO_RICHTEXT`、`DEBUG`、`RICHTEXT_STAY_SECONDS`、`RICHTEXT_SKIP_DELAY`。
 
-凭据 `CLASSROOM_ID`、`SIGN`、`UNIVERSITY_ID`、`CSRF_TOKEN`、`SESSION_ID` 不属于普通参数控件，由学序凭据存储提供。参数映射回归测试会从原始 `main.py` 提取 `os.getenv` 键，与适配器映射和 UI 字段做集合核对。
+凭据 `CLASSROOM_ID`、`SIGN`、`UNIVERSITY_ID`、`CSRF_TOKEN`、`SESSION_ID` 不属于普通参数控件，由prismxxt凭据存储提供。参数映射回归测试会从原始 `main.py` 提取 `os.getenv` 键，与适配器映射和 UI 字段做集合核对。
 
 ### 明确未恢复的部分
 

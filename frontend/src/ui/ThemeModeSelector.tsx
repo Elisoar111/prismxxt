@@ -3,7 +3,7 @@ import type {ThemeMode} from "./useAppearance";
 
 type Props={mode:ThemeMode;onChange:(next:ThemeMode)=>void};
 
-/** StudyFlow's three-state theme selector. */
+/** prismxxt's three-state theme selector. */
 export function ThemeModeSelector({mode,onChange}:Props){
   return <div role="group" aria-label="主题模式" className="sf-theme-options">
     <button type="button" className={mode==="light"?"sf-theme-choice active":"sf-theme-choice"}

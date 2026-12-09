@@ -4,7 +4,7 @@ type Props=Omit<InputHTMLAttributes<HTMLInputElement>,"type"|"onChange">&{
   onChange?:(checked:boolean,event:ChangeEvent<HTMLInputElement>)=>void
 };
 
-/** StudyFlow switch built on the native checkbox control. */
+/** prismxxt switch built on the native checkbox control. */
 export function Switch({className="",onChange,...inputProps}:Props){
   const classes=["sf-switch",className].filter(Boolean).join(" ");
   return <span className={classes}>

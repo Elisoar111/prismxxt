@@ -8,12 +8,18 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 
 from .dpapi_storage import crypt
 
-PLATFORMS = {"yuketang", "xuexitong", "ucampus"}
+from studyflow.core import paths as app_paths
+
+PLATFORMS = {"xuexitong"}
 MAX_BYTES = 128 * 1024
+
+#: The session cookie of the platform itself; it keeps the historical file name.
+_PRIMARY = ("StudyFlow.Xuexitong", "local-session")
 
 
 class SessionStorageError(RuntimeError):
@@ -22,8 +28,21 @@ class SessionStorageError(RuntimeError):
 
 
 def _root() -> Path:
-    base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
-    return base / "StudyFlow" / "sessions"
+    return app_paths.data_root() / "sessions"
+
+
+def _file_name(platform: str, service: str, account: str) -> str:
+    """One file per (platform, account): the cookie must never share a file with a cache.
+
+    SessionStore used to key its file by platform alone, so a second account on the same
+    platform -- the remembered password, the cached portrait -- replaced the encrypted
+    session cookie and silently signed the user out. The primary account keeps the old
+    name so existing installs keep their session.
+    """
+    if (service, account) == _PRIMARY:
+        return platform + ".dpapi"
+    slug = re.sub(r"[^a-z0-9]+", "-", account.lower()).strip("-")[:32] or "account"
+    return platform + "-" + slug + ".dpapi"
 
 
 class SessionStore:
@@ -33,7 +52,7 @@ class SessionStore:
         self.platform = platform
         self.service = service
         self.account = account
-        self.path = (root if root is not None else _root()) / (platform + ".dpapi")
+        self.path = (root if root is not None else _root()) / _file_name(platform, service, account)
 
     def _read(self) -> tuple[bool, str | None]:
         try:

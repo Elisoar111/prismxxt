@@ -16,6 +16,14 @@ npm run tauri -- icon packaging/icon.svg
 if ($LASTEXITCODE -ne 0) { throw 'Icon generation failed' }
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 if ($LASTEXITCODE -ne 0) { throw 'Tauri Rust unit tests failed' }
+# The Tauri bundler stays off: the installer is produced by Inno Setup, because
+# NSIS setups cannot run on machines that block unsigned installers from writing %TEMP%.
 npm run tauri -- build
-if ($LASTEXITCODE -ne 0) { throw 'Windows NSIS packaging failed' }
-Write-Host 'Find the NSIS installer in src-tauri/target/release/bundle/nsis/'
+if ($LASTEXITCODE -ne 0) { throw 'Tauri release build failed' }
+& (Join-Path $PSScriptRoot 'build-inno.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'Inno Setup packaging failed' }
+# The portable ZIP needs no installer: fallback for machines where unsigned
+# setups cannot extract to %TEMP%.
+& (Join-Path $PSScriptRoot 'build-portable.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'Portable ZIP packaging failed' }
+Write-Host 'Installer: src-tauri/target/release/bundle/inno/  Portable: src-tauri/target/release/bundle/portable/'

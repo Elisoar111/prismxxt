@@ -1,7 +1,13 @@
 {
-  "name": "studyflow-build",
+  "name": "prismxxt-build",
   "private": true,
-  "version": "0.1.1-rc.68",
+  "version": "1.0.0-rc001",
+  "author": "Elisoar",
+  "homepage": "https://github.com/Elisoar111/prismxxt",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Elisoar111/prismxxt.git"
+  },
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",

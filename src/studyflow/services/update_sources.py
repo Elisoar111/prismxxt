@@ -9,7 +9,7 @@ import re
 from urllib.parse import urlsplit
 
 PROXIES = ("gh-proxy.org", "ghfast.top")
-RELEASE_PREFIX = "/07xh/StudyFlow/releases/download/"
+RELEASE_PREFIX = "/Elisoar111/prismxxt/releases/download/"
 TAG_PATTERN = re.compile(r"v?\d+(?:\.\d+){1,3}(?:-[A-Za-z0-9.-]+)?")
 ASSET_PATTERN = re.compile(r"[A-Za-z0-9._-]+")
 

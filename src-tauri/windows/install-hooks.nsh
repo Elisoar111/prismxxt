@@ -1,5 +1,5 @@
 ; StudyFlow bundles a standalone Python bridge that can outlive the UI.
-; The default Tauri NSIS "app is running" check only covers studyflow.exe.
+; The default Tauri NSIS "app is running" check only covers prismxxt.exe.
 ; Refuse to overwrite an in-use sidecar, rather than offering Ignore and
 ; creating a mixed-version installation. Never kill unrelated user processes.
 !macro STUDYFLOW_ENSURE_BRIDGE_UNLOCKED

@@ -1,4 +1,4 @@
-# 学序 StudyFlow 0.1.1-rc.4 · 知到 ZHS 参数 IPC 修复
+# prismxxt StudyFlow 0.1.1-rc.4 · 知到 ZHS 参数 IPC 修复
 
 此版本修复 rc.3「启动原版任务」按钮无法点击，且页面误报 Windows IPC / Python sidecar 不可用的问题。
 

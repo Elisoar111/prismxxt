@@ -5,13 +5,13 @@ const path=require("node:path");
 const root=path.resolve(__dirname,"../..");
 const read=file=>fs.readFileSync(path.join(root,file),"utf8");
 
-test("StudyFlow owns one native tray with an explicit restore and quit",()=>{
+test("prismxxt owns one native tray with an explicit restore and quit",()=>{
   const cargo=read("src-tauri/Cargo.toml");
   const source=read("src-tauri/src/lib.rs");
   assert.match(cargo,/tauri = \{ version = "2", features = \["tray-icon"\] \}/);
   assert.match(source,/TrayIconBuilder::new\(\)/);
-  assert.match(source,/MenuItem::with_id\(app, "tray-show", "显示学序"/);
-  assert.match(source,/MenuItem::with_id\(app, "tray-quit", "完全退出学序"/);
+  assert.match(source,/MenuItem::with_id\(app, "tray-show", "显示 prismxxt"/);
+  assert.match(source,/MenuItem::with_id\(app, "tray-quit", "完全退出 prismxxt"/);
   assert.match(source,/\.show_menu_on_left_click\(false\)/);
   assert.match(source,/"tray-show" => show_main_from_tray\(app\)/);
   assert.match(source,/"tray-quit" => \{\s*request_shutdown\(app\);/);

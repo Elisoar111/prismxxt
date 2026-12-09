@@ -1,45 +1,112 @@
 import type {ConnectionStatus} from "../types";
 import type {PlatformProgressOverview} from "../presentation";
-import {useEffect,useState,type ReactNode} from "react";
+import {useEffect,useRef,useState,type KeyboardEvent,type ReactNode} from "react";
 import {
-  Activity,BookOpen,ChevronDown,History,
-  LayoutDashboard,Layers3,ListChecks,Moon,Minus,Maximize2,X,
-  RefreshCw,Settings,Sun
+  Activity,BookOpen,History,
+  LayoutDashboard,Layers3,Moon,Minus,Maximize2,X,
+  Check,ChevronDown,RefreshCw,Settings,Sparkles,Sun
 } from "lucide-react";
 import type {LucideIcon} from "lucide-react";
 import {getCurrentWindow} from "@tauri-apps/api/window";
+import type {XuexitongSessionAccount} from "../bridge";
+import {AccountEntry} from "../components/AccountEntry";
 import {NoticeBanner} from "./NoticeBanner";
 import {PageSurface} from "./PageSurface";
+import type {ThemeSkin} from "./useAppearance";
+import {installGlassLighting} from "./glassLighting";
 import "./foundation.css";
+import "./liquidGlass.css";
+import "./wallpaper.css";
+import "./accent.css";
 
-export type Page="home"|"tasks"|"platforms"|"platform-zhidao"|
-  "platform-yuketang"|"platform-xuexitong"|"platform-ucampus"|"records"|"logs";
+export type Page="home"|"platform-xuexitong"|"records"|"logs";
 const workspaceNavigation:{id:Page;label:string;icon:LucideIcon}[]=[
   {id:"home",label:"首页",icon:LayoutDashboard},
-  {id:"tasks",label:"学习任务",icon:ListChecks},
-  {id:"platforms",label:"学习平台",icon:Layers3},
+  {id:"platform-xuexitong",label:"某平台",icon:BookOpen},
   {id:"records",label:"学习记录",icon:History},
   {id:"logs",label:"日志中心",icon:Activity}
 ];
-const platformNavigation:{id:Page;label:string;icon:LucideIcon}[]=[
-  {id:"platform-zhidao",label:"知到",icon:BookOpen},
-  {id:"platform-yuketang",label:"雨课堂",icon:BookOpen},
-  {id:"platform-xuexitong",label:"学习通",icon:BookOpen},
-  {id:"platform-ucampus",label:"U校园",icon:BookOpen}
-];
 const titles:Record<Page,string>={
-  home:"学习总览",tasks:"学习任务",platforms:"学习平台",
-  "platform-zhidao":"知到","platform-yuketang":"雨课堂","platform-xuexitong":"学习通","platform-ucampus":"U校园",
+  home:"学习总览",
+  "platform-xuexitong":"某平台",
   records:"学习记录",logs:"日志中心"
 };
 
-function readPlatformExpanded():boolean{
-  try{return window.localStorage.getItem("studyflow.nav.platform-expanded")!=="false";}
-  catch{return true;}
+type CourseOption={id:string;title:string};
+
+/**
+ * 原生 <select> 的展开层由系统绘制，无法跟随深色 / 液态玻璃主题；
+ * 这里用按钮 + 列表复刻选择行为，弹层完全继承主题变量。
+ */
+function CoursePicker({options,value,disabled,onSelect}:{
+  options:CourseOption[];value:string;disabled:boolean;onSelect?:(id:string)=>void;
+}){
+  const [open,setOpen]=useState(false);
+  const [active,setActive]=useState(0);
+  const rootRef=useRef<HTMLDivElement|null>(null);
+  const triggerRef=useRef<HTMLButtonElement|null>(null);
+  const listRef=useRef<HTMLDivElement|null>(null);
+  const entries=[{id:"",title:options.length?"全部课程 · "+options.length+" 门":"请先同步课程"},...options];
+  const selectedIndex=Math.max(0,entries.findIndex(entry=>entry.id===value));
+  const selected=entries[selectedIndex]??entries[0];
+
+  useEffect(()=>{
+    if(!open)return;
+    setActive(selectedIndex);
+    const onPointerDown=(event:PointerEvent)=>{
+      if(rootRef.current&&!rootRef.current.contains(event.target as Node))setOpen(false);
+    };
+    document.addEventListener("pointerdown",onPointerDown);
+    const frame=window.requestAnimationFrame(()=>listRef.current?.focus());
+    return()=>{
+      document.removeEventListener("pointerdown",onPointerDown);
+      window.cancelAnimationFrame(frame);
+    };
+  },[open,selectedIndex]);
+
+  const commit=(index:number)=>{
+    const entry=entries[index];
+    if(!entry)return;
+    setOpen(false);
+    triggerRef.current?.focus();
+    if(entry.id!==value)onSelect?.(entry.id);
+  };
+
+  const onKeyDown=(event:KeyboardEvent<HTMLDivElement>)=>{
+    if(event.key==="Escape"){event.preventDefault();setOpen(false);triggerRef.current?.focus();return;}
+    if(event.key==="Tab"){setOpen(false);return;}
+    const last=entries.length-1;
+    if(event.key==="ArrowDown"){event.preventDefault();setActive(index=>Math.min(last,index+1));}
+    else if(event.key==="ArrowUp"){event.preventDefault();setActive(index=>Math.max(0,index-1));}
+    else if(event.key==="Home"){event.preventDefault();setActive(0);}
+    else if(event.key==="End"){event.preventDefault();setActive(last);}
+    else if(event.key==="Enter"||event.key===" "){event.preventDefault();commit(active);}
+  };
+
+  return <div className="sf-header-course-picker" ref={rootRef} onKeyDown={onKeyDown}>
+    <button ref={triggerRef} type="button" className="sf-course-picker-trigger"
+      aria-label="选择课程或全部课程" aria-haspopup="listbox" aria-expanded={open}
+      disabled={disabled} onClick={()=>setOpen(current=>!current)}>
+      <span title={selected?.title}>{selected?.title??"请先同步课程"}</span>
+      <ChevronDown size={14} aria-hidden="true"/>
+    </button>
+    {open&&<div ref={listRef} className="sf-course-picker-menu" role="listbox"
+      aria-label="课程列表" aria-activedescendant={"sf-course-option-"+active}
+      tabIndex={-1}>
+      {entries.map((entry,index)=><button key={entry.id||"__all"} id={"sf-course-option-"+index}
+        type="button" role="option" aria-selected={index===selectedIndex}
+        className={["sf-course-picker-option",index===selectedIndex?"is-selected":"",index===active?"is-active":"",index===0?"is-all":""].filter(Boolean).join(" ")}
+        onPointerMove={()=>setActive(index)} onClick={()=>commit(index)}>
+        <span title={entry.title}>{entry.title}</span>
+        {index===selectedIndex&&<Check size={13} aria-hidden="true"/>}
+      </button>)}
+    </div>}
+  </div>;
 }
 
 interface Props {
   page:Page;onNavigate:(next:Page)=>void;settingsOpen:boolean;onOpenSettings:()=>void;dark:boolean;onThemeToggle:()=>void;
+  skin:ThemeSkin;onSkinToggle:()=>void;
   onRefresh:()=>void;refreshBusy?:boolean;refreshing?:boolean;desktop:boolean;notice:string;onDismissNotice:()=>void;
   compact:boolean;children:ReactNode;
   headerTitle?:string;
@@ -47,59 +114,40 @@ interface Props {
   currentCourseTitle?:string;
   courseProgress?:number|null;platformOverview?:PlatformProgressOverview|null;selectedCourseId?:string;
   courseOptions?:{id:string;title:string}[];onCourseSelect?:(id:string)=>void;
-  metricLabel?:string;courseEvidence?:string;courseVerifiedAt?:string|null;currentPlatformStatus?:ConnectionStatus;
+  metricLabel?:string;currentPlatformStatus?:ConnectionStatus;
+  account?:XuexitongSessionAccount|null;onOpenAccount?:()=>void;
 }
 export function AppShell({
-  page,onNavigate,settingsOpen,onOpenSettings,dark,onThemeToggle,onRefresh,refreshBusy=false,refreshing=false,desktop,notice,onDismissNotice,compact,children,headerTitle,currentPlatform,currentCourseTitle,courseProgress,platformOverview,selectedCourseId="",courseOptions=[],onCourseSelect,metricLabel,courseEvidence,courseVerifiedAt,currentPlatformStatus
+  page,onNavigate,settingsOpen,onOpenSettings,dark,onThemeToggle,skin,onSkinToggle,onRefresh,refreshBusy=false,refreshing=false,desktop,notice,onDismissNotice,compact,children,headerTitle,currentPlatform,currentCourseTitle,courseProgress,platformOverview,selectedCourseId="",courseOptions=[],onCourseSelect,metricLabel,currentPlatformStatus,account=null,onOpenAccount
 }:Props){
-  const [platformExpanded,setPlatformExpanded]=useState(readPlatformExpanded);
-
   useEffect(()=>{
-    try{window.localStorage.setItem("studyflow.nav.platform-expanded",String(platformExpanded));}
-    catch{/* The current navigation state remains available for this session. */}
-  },[platformExpanded]);
-  const platformActive=page==="platforms"||page==="platform-zhidao"||page==="platform-yuketang"||page==="platform-xuexitong"||page==="platform-ucampus";
-  const renderItem=(item:{id:Page;label:string;icon:LucideIcon},nested=false)=>
+    if(skin!=="liquid-glass")return;
+    return installGlassLighting();
+  },[skin]);
+  const renderItem=(item:{id:Page;label:string;icon:LucideIcon})=>
     <button key={item.id} type="button" title={item.label} aria-label={item.label}
       aria-current={page===item.id?"page":undefined}
-      className={["nav",page===item.id?"active":"",nested?"sf-nav-child":""].filter(Boolean).join(" ")}
+      className={["nav",page===item.id?"active":""].filter(Boolean).join(" ")}
       onClick={()=>onNavigate(item.id)}>
-      <item.icon size={nested?16:18}/>
+      <item.icon size={18}/>
       <span className="nav-label">{item.label}</span>
       {page===item.id&&<span className="sf-floating-nav__active-dot" aria-hidden="true"/>}
     </button>;
   const renderItems=(items:typeof workspaceNavigation)=><nav className="sf-floating-nav__nav" aria-label="主导航">
-    {items.map(item=>item.id==="platforms"
-      ?<div className="sf-platform-nav" key={item.id}>
-        <div className="sf-platform-nav-parent">
-          <button type="button" title="学习平台" aria-label="学习平台"
-            className={["nav",platformActive?"active":""].filter(Boolean).join(" ")}
-            aria-current={page==="platforms"?"page":undefined}
-            onClick={()=>{setPlatformExpanded(true);onNavigate("platforms");}}>
-            <Layers3 size={18}/><span className="nav-label">学习平台</span>
-            {page==="platforms"&&<span className="sf-floating-nav__active-dot" aria-hidden="true"/>}
-          </button>
-          <button type="button" className="sf-nav-expand"
-            aria-label={platformExpanded?"收起学习平台":"展开学习平台"}
-            aria-expanded={platformExpanded} title={platformExpanded?"收起":"展开"}
-            onClick={()=>setPlatformExpanded(current=>!current)}>
-            <ChevronDown size={15} className={platformExpanded?"":"sf-chevron-closed"}/>
-          </button>
-        </div>
-        {platformExpanded&&<div className="sf-subnav" role="group" aria-label="平台二级页面">
-          {platformNavigation.map(child=>renderItem(child,true))}
-        </div>}
-      </div>
-      :renderItem(item))}
+    {items.map(renderItem)}
   </nav>;
 
-  return <div className={["app","sf-shell",dark?"dark":"",compact?"sf-compact":""].filter(Boolean).join(" ")}>
+  return <div className={["app","sf-shell",dark?"dark":"",compact?"sf-compact":""].filter(Boolean).join(" ")} data-skin={skin}>
     <div className="sf-window-titlebar" data-tauri-drag-region aria-label="窗口标题栏">
       <div className="sf-window-titlebar-brand" data-tauri-drag-region>
         <Layers3 size={15} aria-hidden="true"/>
-        <span data-tauri-drag-region>学序 · StudyFlow</span>
+        <span data-tauri-drag-region>prismxxt</span>
       </div>
       <div className="sf-window-titlebar-actions">
+        <button className={skin==="liquid-glass"?"sf-window-control sf-skin-toggle active":"sf-window-control sf-skin-toggle"} type="button"
+          title={skin==="liquid-glass"?"切换到经典界面":"切换到液态玻璃界面"}
+          aria-label={skin==="liquid-glass"?"切换到经典界面":"切换到液态玻璃界面"}
+          aria-pressed={skin==="liquid-glass"} onClick={onSkinToggle}><Sparkles size={14}/></button>
         <button className="sf-window-control sf-settings-button" type="button"
           title="应用设置（外观、更新与关于）" aria-label="应用设置" aria-haspopup="dialog" aria-expanded={settingsOpen}
           onClick={onOpenSettings}><Settings size={15}/></button>
@@ -119,7 +167,6 @@ export function AppShell({
       <div className="sf-workspace-platform" aria-label="当前学习平台">
         <span className="sf-workspace-platform-icon" aria-hidden="true"><Layers3 size={21}/></span>
         <div className="sf-workspace-platform-copy">
-          <small>当前学习平台</small>
           <strong>{currentPlatform??"全部平台"}</strong>
           {currentPlatform&&<small className={currentPlatformStatus==="connected"?"sf-connection-confirmed":"sf-connection-pending"}>{currentPlatformStatus==="connected"?"已连接":currentPlatformStatus==="error"?"连接异常":currentPlatformStatus==="connecting"?"连接中":"未连接"}</small>}
         </div>
@@ -128,10 +175,10 @@ export function AppShell({
         {page.startsWith("platform-")?<div className="sf-workspace-progress-layout">
           <div className="sf-workspace-progress-summary">
             <div className="sf-workspace-progress-head">
-              <div className="sf-workspace-progress-course">
-                <small>{currentCourseTitle?metricLabel??"当前课程进度":platformOverview?.label??"平台课程进度概览"}</small>
-                <strong title={currentCourseTitle??currentPlatform??""}>{currentCourseTitle??"全部课程"}</strong>
-              </div>
+              {currentCourseTitle&&<div className="sf-workspace-progress-course">
+                <small>{metricLabel??"当前课程进度"}</small>
+                <strong title={currentCourseTitle}>{currentCourseTitle}</strong>
+              </div>}
               <strong className="sf-workspace-progress-value">
                 {(currentCourseTitle?courseProgress:platformOverview?.percent)==null
                   ?"—":(currentCourseTitle?courseProgress!:platformOverview!.percent!).toFixed(1)+"%"}
@@ -144,27 +191,14 @@ export function AppShell({
                 aria-valuenow={(currentCourseTitle?courseProgress:platformOverview?.percent)??0}>
                 <span style={{width:((currentCourseTitle?courseProgress:platformOverview?.percent)??0)+"%"}}/>
               </div>}
-            <div className="sf-header-evidence">
-              <span>{currentCourseTitle?courseEvidence??"待核验":platformOverview?.detail??"暂无课程进度数据"}</span>
-              {currentCourseTitle&&<time>{courseVerifiedAt&&Number.isFinite(Date.parse(courseVerifiedAt))
-                ?new Date(courseVerifiedAt).toLocaleString():"暂无核验时间"}</time>}
-            </div>
           </div>
-          <label className="sf-header-course-picker">选择课程
-            <select aria-label="选择课程或全部课程" value={selectedCourseId}
-              disabled={!courseOptions.length} onChange={event=>onCourseSelect?.(event.target.value)}>
-              <option value="">{courseOptions.length?"全部课程":"请先同步课程"}</option>
-              {courseOptions.map(course=><option key={course.id} value={course.id}>{course.title}</option>)}
-            </select>
-          </label>
+          <CoursePicker options={courseOptions} value={selectedCourseId}
+            disabled={!courseOptions.length} onSelect={onCourseSelect}/>
         </div>:<div className="sf-workspace-empty-progress">
           <div><small>当前页面</small><strong>{titles[page]}</strong></div>
         </div>}
       </div>
       <div className="sf-header-actions">
-        <span className="sf-mode">
-          {desktop?"Windows 桌面":"浏览器预览"}
-        </span>
         <button className="theme-button" type="button" title={refreshing?"正在检测平台连接":"检测平台连接"}
           aria-label={refreshing?"正在检测平台连接":"检测平台连接"} aria-busy={refreshing} disabled={!desktop||refreshBusy} onClick={onRefresh}>
           <RefreshCw size={17}/>
@@ -172,6 +206,7 @@ export function AppShell({
         <button className="theme-button" type="button"
           aria-label={dark?"切换浅色主题":"切换深色主题"}
           onClick={onThemeToggle}>{dark?<Sun size={18}/>:<Moon size={18}/>}</button>
+        {desktop&&<AccountEntry account={account} onOpen={()=>onOpenAccount?.()}/>}
       </div>
     </header>
     <aside className="sf-floating-nav" aria-label="主导航">

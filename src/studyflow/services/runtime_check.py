@@ -1,77 +1,32 @@
-"""Offline import checks run by the frozen executable before packaging.
+"""Offline runtime checks for the packaged sidecar.
 
-Explicit imports also make PyInstaller collect dependencies of runpy-loaded
-original scripts, which its static analysis cannot otherwise discover.
+WHY this module still exists: the frozen bridge EXE is built by PyInstaller, whose
+static analysis cannot see anything a module imports behind a string or a runtime
+decision. Importing the Xuexitong automation stack here - explicitly, at module import
+time - guarantees the browser, cookie and JSONL dependencies are collected into the
+frozen binary, and gives the build scripts one command that proves it.
+
+Only Xuexitong remains a platform, so this probe covers exactly that stack.
 """
 from __future__ import annotations
 
-import concurrent.futures.thread  # noqa: F401
-import copy  # noqa: F401
-import json  # noqa: F401
-import os
-from pathlib import Path
-import random  # noqa: F401
-import runpy
-import struct  # noqa: F401
-import sys
-import tempfile
-import threading  # noqa: F401
-from datetime import datetime  # noqa: F401
+import websocket  # noqa: F401 - collected for studyflow.platforms.xuexitong.browser.cdp
 
-import requests  # noqa: F401
-from dotenv import load_dotenv  # noqa: F401
+__all__ = ["check_xuexitong_runtime"]
 
 
-def check_yuketang() -> int:
-    from studyflow.services.legacy_playback import _legacy_source
-    from studyflow.platforms.yuketang.legacy_config import _launcher
-    stdout, stderr, cwd = sys.stdout, sys.stderr, Path.cwd()
-    environment = dict(os.environ)
+def check_xuexitong_runtime() -> int:
+    """Import the automation stack without opening a browser or touching a session."""
     try:
-        with tempfile.TemporaryDirectory(prefix="studyflow-runtime-") as directory:
-            os.environ["YKT_HOME"] = directory
-            os.chdir(directory)
-            try:
-                # __main__ is intentionally not used: no task or request runs.
-                module = runpy.run_path(str(_legacy_source()), run_name="studyflow_import_check")
-                if not callable(module.get("main")) or not isinstance(_launcher().read_cfg(), dict):
-                    return 5
-            finally:
-                for stream, original in ((sys.stdout, stdout), (sys.stderr, stderr)):
-                    if stream is not original and hasattr(stream, "_file"):
-                        stream.flush()
-                        stream._file.close()
-                sys.stdout, sys.stderr = stdout, stderr
-                os.chdir(cwd)
-        return 0
-    except Exception:
-        return 5
-    finally:
-        sys.stdout, sys.stderr = stdout, stderr
-        os.chdir(cwd)
-        os.environ.clear()
-        os.environ.update(environment)
-
-
-def check_ucampus_socket() -> int:
-    """Check packaged, authentication-only UCampus diagnostics without I/O.
-
-    Never read a stored session, create a socket, or emit a learning event.
-    This replaces the obsolete local heartbeat generator packaging probe.
-    """
-    try:
-        import websocket
-        from studyflow.platforms.ucampus.socketio_client import (
-            SocketSession, UCampusLegacySocket, _default_connect,
+        from studyflow.platforms.xuexitong.browser import (  # noqa: F401
+            ai, blocker, cdp, chaoxing, document, engine, jobpoint, keepalive,
+            launcher, progress, quiz, video,
         )
-        from studyflow.services.ucampus_socket_diagnostics import diagnose_legacy_socket
-        if not (
-            callable(getattr(websocket, "create_connection", None))
-            and callable(diagnose_legacy_socket)
-            and callable(_default_connect)
-            and callable(UCampusLegacySocket)
-            and callable(SocketSession)
-        ):
+        if not callable(getattr(websocket, "create_connection", None)):
+            return 5
+        if not callable(getattr(cdp, "Connection", None)):
+            return 5
+        if not callable(getattr(engine, "AutomationEngine", None)):
             return 5
         return 0
     except (ImportError, AttributeError):

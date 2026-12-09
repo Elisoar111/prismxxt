@@ -1,0 +1,50 @@
+/* User-selected accent colour. Defaults stay in foundation.css and
+   liquidGlass.css; this file only takes over when a custom colour is stored. */
+html[data-sf-accent="custom"] .app.sf-shell,
+html[data-sf-accent="custom"] .app.sf-shell.dark{
+  --accent:var(--sf-user-accent);
+  --accent-strong:color-mix(in srgb,var(--sf-user-accent) 76%,#04120d);
+  --accent-text:color-mix(in srgb,var(--sf-user-accent) 58%,#ffffff);
+  --soft-accent:rgba(var(--sf-user-accent-rgb),.16);
+  --success:var(--sf-user-accent);
+  --success-bg:rgba(var(--sf-user-accent-rgb),.14);
+  --sf-accent:var(--sf-user-accent);
+  --sf-accent-rgb:var(--sf-user-accent-rgb);
+  --sf-accent-ink:var(--sf-user-accent-ink);
+  --sf-accent-lift:color-mix(in srgb,var(--sf-user-accent) 52%,#ffffff);
+  --sf-accent-mid:var(--sf-user-accent);
+  --sf-accent-deep:color-mix(in srgb,var(--sf-user-accent) 78%,#04120d);
+  --sf-accent-pill:color-mix(in srgb,var(--sf-user-accent) 34%,#ffffff);
+}
+html[data-sf-accent="custom"] .app.sf-shell:not(.dark){
+  --accent-strong:color-mix(in srgb,var(--sf-user-accent) 82%,#04120d);
+  --accent-text:color-mix(in srgb,var(--sf-user-accent) 52%,#06130d);
+  --soft-accent:rgba(var(--sf-user-accent-rgb),.12);
+  --success:color-mix(in srgb,var(--sf-user-accent) 82%,#04120d);
+  --success-bg:rgba(var(--sf-user-accent-rgb),.12);
+  --sf-accent-lift:color-mix(in srgb,var(--sf-user-accent) 62%,#ffffff);
+  --sf-accent-deep:color-mix(in srgb,var(--sf-user-accent) 84%,#04120d);
+  --sf-accent-pill:color-mix(in srgb,var(--sf-user-accent) 58%,#ffffff);
+}
+/* Portalled dialogs do not inherit the shell palette, so map the accent here. */
+html[data-sf-accent="custom"] .sf-account-overlay{
+  --accent:var(--sf-user-accent);
+  --accent-text:color-mix(in srgb,var(--sf-user-accent) 58%,#ffffff);
+  --soft-accent:rgba(var(--sf-user-accent-rgb),.13);
+}
+html[data-sf-accent="custom"] .sf-account-overlay:not(.dark){
+  --accent-text:color-mix(in srgb,var(--sf-user-accent) 52%,#06130d);
+  --soft-accent:rgba(var(--sf-user-accent-rgb),.11);
+}
+html[data-sf-accent="custom"] .sf-dialog-symbol:not(.danger){
+  color:var(--sf-user-accent);
+  background:rgba(var(--sf-user-accent-rgb),.13);
+}
+html[data-sf-accent="custom"] .sf-dialog-actions .sf-dialog-confirm:not(.danger){
+  border-color:rgba(var(--sf-user-accent-rgb),.44);
+  color:var(--sf-user-accent-ink);
+  background:var(--sf-user-accent);
+}
+html[data-sf-accent="custom"] :is(.sf-dialog-actions button,.sf-dialog-close):focus-visible{
+  outline-color:var(--sf-user-accent);
+}

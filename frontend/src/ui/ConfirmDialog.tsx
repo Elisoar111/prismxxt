@@ -1,5 +1,5 @@
 /** Adapted interaction pattern from the user's LightC-UI study source.
- * StudyFlow uses its own styling and platform-neutral API.
+ * prismxxt uses its own styling and platform-neutral API.
  */
 import {useEffect,useId,useRef,type KeyboardEvent,type MouseEvent} from "react";
 import {createPortal} from "react-dom";

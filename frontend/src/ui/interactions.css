@@ -74,7 +74,7 @@
   color:var(--muted);background:transparent;cursor:pointer;
 }
 .sf-notice-banner button:hover{color:var(--text);background:var(--soft-accent)}
-.sf-page-surface{animation:sf-content-enter .18s ease-out both}
+.sf-page-surface{animation:sf-content-enter .18s ease-out}
 @keyframes sf-dim-in{from{opacity:0}to{opacity:1}}
 @keyframes sf-dialog-rise{from{opacity:0;transform:translateY(9px) scale(.985)}to{opacity:1;transform:none}}
 @keyframes sf-content-enter{from{opacity:.35;transform:translateY(4px)}to{opacity:1;transform:none}}

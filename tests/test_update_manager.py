@@ -29,8 +29,8 @@ def test_update_preferences_and_verified_download_use_only_app_directory(monkeyp
     payload = b'Offline installer fixture'
     digest = hashlib.sha256(payload).hexdigest()
     release = {'version': 'v0.2.0', 'notes': 'changes', 'page': '', 'assets': [{
-        'name': 'StudyFlow_0.2.0_x64-setup.exe', 'digest': 'sha256:' + digest,
-        'browser_download_url': 'https://github.com/07xh/StudyFlow/releases/download/v0.2.0/setup.exe'}]}
+        'name': 'prismxxt_0.2.0_x64-setup.exe', 'digest': 'sha256:' + digest,
+        'browser_download_url': 'https://github.com/Elisoar111/prismxxt/releases/download/v0.2.0/setup.exe'}]}
     monkeypatch.setattr(updater, 'release_info', lambda *a, **k: release)
     seen = []
     def download(url, checksum, destination, **kwargs):
@@ -171,8 +171,8 @@ def test_latest_release_navigation_uses_highest_semver_with_verified_installer(m
         {"tag_name": "v0.1.1-rc.26", "draft": True, "assets": []},
         {"tag_name": "v0.1.1-rc.24", "assets": []},
         {"tag_name": "v0.1.1-rc.25", "assets": [{
-            "name": "StudyFlow_0.1.1-rc.25_x64-setup.exe",
-            "browser_download_url": "https://github.com/07xh/StudyFlow/releases/download/v0.1.1-rc.25/setup.exe",
+            "name": "prismxxt_0.1.1-rc.25_x64-setup.exe",
+            "browser_download_url": "https://github.com/Elisoar111/prismxxt/releases/download/v0.1.1-rc.25/setup.exe",
             "digest": "sha256:" + digest,
         }]},
         {"tag_name": "v0.1.1-rc.23", "assets": []},

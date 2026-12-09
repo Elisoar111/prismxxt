@@ -3,7 +3,7 @@ import {invoke} from "@tauri-apps/api/core";
 import type {MouseEvent} from "react";
 import {isDesktop,request} from "./bridge";
 
-export const OFFICIAL_RELEASES_URL="https://github.com/07xh/StudyFlow/releases";
+export const OFFICIAL_RELEASES_URL="https://github.com/Elisoar111/prismxxt/releases";
 
 export async function openOfficialReleases(event:MouseEvent<HTMLAnchorElement>,onError:(message:string)=>void):Promise<void>{
   if(!isDesktop())return;

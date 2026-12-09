@@ -13,6 +13,8 @@ dist/
 *.sqlite*
 *.log
 cookies*
+*_cookie.txt
+nohup.out
 *credentials*
 *session*.json
 *.har
@@ -23,5 +25,11 @@ node_modules/
 src-tauri/target/
 packaging/sidecar/
 src-tauri/icons/
+src-tauri/gen/
+.cargo/
+
+# Local reference checkouts and generated study artifacts.
+ref/
+StudyFlow题目/
 
 frontend/test-artifacts/

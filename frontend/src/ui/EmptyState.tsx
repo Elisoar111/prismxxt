@@ -4,7 +4,7 @@ import {BookOpen} from "lucide-react";
 
 interface Props {icon?:LucideIcon;title:string;description?:string;action?:ReactNode}
 
-/** A compact, accessible empty-data presentation owned by StudyFlow. */
+/** A compact, accessible empty-data presentation owned by prismxxt. */
 export function EmptyState({icon:Icon=BookOpen,title,description,action}:Props){
   return <div className="empty sf-empty" aria-live="polite" aria-atomic="true">
     <div className="sf-empty-symbol" aria-hidden="true"><Icon size={26}/></div>

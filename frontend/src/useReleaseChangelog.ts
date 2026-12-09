@@ -88,7 +88,7 @@ export function useReleaseChangelog(desktop:boolean,consentAccepted:boolean){
         setDialog({
           scope:"available",version:release.version,installedVersion:currentVersion,
           loading:false,error:false,source:"github",entries:[{
-            version:release.version,title:"学序 "+release.version,
+            version:release.version,title:"prismxxt "+release.version,
             notes:release.notes,published_at:""
           }]
         });

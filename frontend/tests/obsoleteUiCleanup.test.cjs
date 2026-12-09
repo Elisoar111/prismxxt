@@ -2,19 +2,10 @@ const test=require("node:test"),assert=require("node:assert/strict");
 const fs=require("node:fs"),path=require("node:path");
 const src=p=>fs.readFileSync(path.join(__dirname,"..","src",p),"utf8");
 
-test("only dedicated platform settings and selected course playback own Rain Classroom UI",()=>{
- const app=src("App.tsx"),area=src("components/YuketangTaskArea.tsx");
- assert.equal((app.match(/<YuketangTaskArea\b/g)||[]).length,2);
- assert.match(app,/<YuketangTaskArea[^>]+view="settings"/);
- assert.match(app,/<YuketangTaskArea[^>]+view="player"/);
- assert.match(area,/view\?:"player"\|"settings"/);
- assert.match(area,/if\(view==="player"\)return <LegacyPlaybackPanel/);
- assert.doesNotMatch(area,/settingsOpen|view="both"|<SettingsDialog|sf-inline-settings/);
- assert.match(area,/yuketang\.settings\.get/);
- assert.match(area,/yuketang\.settings\.save/);
-});
-test("advanced management links to existing tasks page instead of mounting duplicate executors",()=>{
+
+test("tasks page and its navigation entry are removed instead of mounting duplicate executors",()=>{
  const app=src("App.tsx");
+ const shell=src("ui/AppShell.tsx");
  const from=app.indexOf("const renderPlatformSettings=");
  const to=app.indexOf("const renderPlatformDetail=",from);
  assert.ok(from>0&&to>from);
@@ -22,8 +13,9 @@ test("advanced management links to existing tasks page instead of mounting dupli
  assert.doesNotMatch(settings,/<RuntimeTaskList/);
  assert.doesNotMatch(settings,/<LegacyPlaybackPanel/);
  assert.doesNotMatch(settings,/id="platform:(zhidao|yuketang):tasks"/);
- assert.match(settings,/onClick=\{\(\)=>\{setPlatformSettingsOpen\(null\);setPage\("tasks"\);\}\}/);
- assert.match(app,/const renderTasks=\(\)=> <RuntimeTaskList/);
+ assert.doesNotMatch(settings,/setPage\("tasks"\)/);
+ assert.doesNotMatch(app,/renderTasks|page==="tasks"/);
+ assert.doesNotMatch(shell,/\{id:"tasks"|label:"学习任务"/);
 });
 test("orphaned old inline player and route styles are removed",()=>{
  const shell=src("ui/foundation.css"),style=src("style.css");

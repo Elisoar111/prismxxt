@@ -1,0 +1,60 @@
+/* Custom wallpaper sits behind both skins; the glass aurora yields to it. */
+html[data-sf-skin="liquid-glass"][data-sf-wallpaper="custom"] .app.sf-shell:not(.sf-global-settings-overlay):not(.sf-settings-overlay)::before{
+  background-color:#071019;
+  background-image:
+    linear-gradient(155deg,rgba(4,9,14,.22),rgba(4,9,14,.47)),
+    var(--sf-wallpaper-image);
+  background-size:cover,cover;
+  background-position:center,center;
+  background-repeat:no-repeat,no-repeat;
+}
+html[data-sf-skin="liquid-glass"][data-sf-wallpaper="custom"] .app.sf-shell:not(.dark)::before{
+  background-color:#eef5f1;
+  background-image:
+    linear-gradient(155deg,rgba(238,246,241,.28),rgba(238,246,241,.48)),
+    var(--sf-wallpaper-image);
+}
+/* A bright photo under dark glass needs a deeper scrim; a dark photo under
+   light glass needs a milkier fill. Tone comes from wallpaper.ts sampling. */
+html[data-sf-skin="liquid-glass"][data-sf-wallpaper="custom"][data-sf-wallpaper-tone="light"] .app.sf-shell.dark:not(.sf-global-settings-overlay):not(.sf-settings-overlay)::before{
+  background-image:
+    linear-gradient(155deg,rgba(4,9,14,.40),rgba(4,9,14,.64)),
+    var(--sf-wallpaper-image);
+}
+html[data-sf-skin="liquid-glass"][data-sf-wallpaper="custom"][data-sf-wallpaper-tone="light"] .app.sf-shell.dark{
+  --sf-glass-fill:rgba(10,24,34,.42);
+  --sf-glass-fill-strong:rgba(8,20,30,.60);
+  --sf-card-a:rgba(40,70,86,.30);
+  --sf-card-b:rgba(7,20,31,.56);
+}
+html[data-sf-skin="liquid-glass"][data-sf-wallpaper="custom"][data-sf-wallpaper-tone="dark"] .app.sf-shell:not(.dark):not(.sf-global-settings-overlay):not(.sf-settings-overlay)::before{
+  background-image:
+    linear-gradient(155deg,rgba(238,246,241,.42),rgba(238,246,241,.64)),
+    var(--sf-wallpaper-image);
+}
+html[data-sf-skin="liquid-glass"][data-sf-wallpaper="custom"][data-sf-wallpaper-tone="dark"] .app.sf-shell:not(.dark){
+  --sf-glass-fill:rgba(255,255,255,.46);
+  --sf-glass-fill-strong:rgba(255,255,255,.64);
+  --sf-card-a:rgba(255,255,255,.34);
+  --sf-card-b:rgba(239,247,243,.58);
+}
+html[data-sf-skin="liquid-glass"][data-sf-wallpaper="custom"] .app.sf-shell:not(.sf-global-settings-overlay):not(.sf-settings-overlay)::before{
+  transform-origin:50% 50%;
+  will-change:transform;
+  animation:sf-lg-aurora-drift 38s ease-in-out infinite alternate;
+}
+html[data-sf-skin="classic"][data-sf-wallpaper="custom"] .app.sf-shell:not(.sf-global-settings-overlay):not(.sf-settings-overlay){
+  background-color:#0a1118;
+  background-image:
+    linear-gradient(145deg,rgba(9,14,19,.80),rgba(9,14,19,.88)),
+    var(--sf-wallpaper-image);
+  background-size:cover;
+  background-position:center;
+  background-attachment:fixed;
+}
+html[data-sf-skin="classic"][data-sf-wallpaper="custom"] .app.sf-shell:not(.dark):not(.sf-global-settings-overlay):not(.sf-settings-overlay){
+  background-color:#eef4f0;
+  background-image:
+    linear-gradient(145deg,rgba(240,246,242,.82),rgba(240,246,242,.90)),
+    var(--sf-wallpaper-image);
+}

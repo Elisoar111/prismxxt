@@ -12,15 +12,10 @@ export interface PlatformDefinition {
 /**
  * UI extension point. Only register an adapter after the local Python backend
  * supports its operations. An entry in this registry never implies login works.
+ * prismxxt 只支持某平台；其它平台不再出现在界面中。
  */
 export const platformRegistry:readonly PlatformDefinition[] = [
-  {id:"zhidao",name:"知到",mark:"知",summary:"智慧树课程与学习记录",color:"blue",
-   capabilities:{legacyLogin:true,videoList:false,sessionConfiguration:false}},
-  {id:"yuketang",name:"雨课堂",mark:"雨",summary:"课程、章节与视频信息",color:"rose",
-   capabilities:{legacyLogin:false,videoList:true,sessionConfiguration:true}},
-  {id:"xuexitong",name:"学习通",mark:"学",summary:"课程与章节任务",color:"violet",
-   capabilities:{legacyLogin:false,videoList:false,sessionConfiguration:true}},
-  {id:"ucampus",name:"U校园",mark:"U",summary:"U校园5.0／AI版 · 真实课程接入测试",color:"blue",
+  {id:"xuexitong",name:"某平台",mark:"某",summary:"课程、章节任务与浏览器自动化",color:"violet",
    capabilities:{legacyLogin:false,videoList:false,sessionConfiguration:true}},
 ];
 

@@ -120,6 +120,6 @@ export function UpdatePanel({desktop,visible,onDownloaded,onOpenChangelog,embedd
       <a href={OFFICIAL_RELEASES_URL} target="_blank" rel="noopener noreferrer" onClick={event=>void openOfficialReleases(event,setMessage)}>全部历史版本</a>
     </div>
     {release&&<div><strong>{release.version}</strong><p style={{whiteSpace:"pre-wrap"}}>{release.notes}</p></div>}
-    {downloaded&&<p>{downloaded} · 关闭学序后运行安装包</p>}
+    {downloaded&&<p>{downloaded} · 关闭prismxxt 后运行安装包</p>}
   </section>;
 }

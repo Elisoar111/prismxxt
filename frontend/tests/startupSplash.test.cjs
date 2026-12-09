@@ -15,7 +15,7 @@ function createHarness(storedTheme = "dark", options = {}) {
   const classes = new Set();
   let removed = false;
   let skipHandler;
-  const root = {dataset: {}};
+  const root = {dataset: {}, style: {values: {}, setProperty(key, value) { this.values[key] = value; }}};
   const node = {
     classList: {add: value => classes.add(value)},
     remove: () => { removed = true; }
@@ -33,7 +33,9 @@ function createHarness(storedTheme = "dark", options = {}) {
     }[id] || null)
   };
   const window = {
-    localStorage: {getItem: () => storedTheme},
+    localStorage: {getItem: key => key.endsWith("-skin")
+      ? options.skin || "classic"
+      : key.endsWith("-wallpaper") ? options.wallpaper || "" : storedTheme},
     matchMedia: query => ({matches: query.includes("reduced-motion") ? options.reducedMotion === true : false}),
     setTimeout(fn, delay) {
       const id = ++sequence;
@@ -69,9 +71,17 @@ test("splash prepaints before React without CSP-blocked inline scripts", () => {
 test("splash uses StudyFlow's saved appearance before React loads", () => {
   const light = createHarness("light");
   const system = createHarness("system");
+  const glass = createHarness("dark", {skin: "liquid-glass"});
+  const wallpaper = createHarness("dark", {wallpaper: "data:image/webp;base64,AAAA"});
   assert.equal(light.root.dataset.studyflowStartupTheme, "light");
   assert.equal(system.root.dataset.studyflowStartupTheme, "light");
   assert.equal(createHarness("invalid").root.dataset.studyflowStartupTheme, "dark");
+  assert.equal(light.root.dataset.sfSkin, "classic");
+  assert.equal(glass.root.dataset.sfSkin, "liquid-glass");
+  assert.equal(wallpaper.root.dataset.sfWallpaper, "custom");
+  assert.match(wallpaper.root.style.values["--sf-wallpaper-image"], /data:image\/webp/);
+  assert.equal(light.root.dataset.sfWallpaper, "aurora");
+  assert.match(markup, /html\[data-sf-skin="liquid-glass"\] #studyflow-startup/);
 });
 
 test("warm startup uses a shorter minimum display and an idempotent fade-out", () => {
@@ -133,7 +143,7 @@ test("the slow-start skip never reveals a blank React root", () => {
 });
 
 test("the consent check has one deadline and discards stale requests", () => {
-  const gate = fs.readFileSync(path.join(__dirname, "../src/components/StudyFlowConsentGate.tsx"), "utf8");
+  const gate = fs.readFileSync(path.join(__dirname, "../src/components/prismxxtConsentGate.tsx"), "utf8");
   assert.match(gate, /withTimeout\(readConsent\(\)\)/);
   assert.match(gate, /const revision=\+\+checkRevision\.current/);
   assert.match(gate, /if\(revision!==checkRevision\.current\)return/);

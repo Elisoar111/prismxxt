@@ -4,6 +4,7 @@
 import {useCallback,useEffect,useRef,useState} from "react";
 import type {Course} from "../types";
 import {friendlyBridgeError,request,type XuexitongSettings} from "../bridge";
+import {XuexitongPlatformPendingOverview} from "./XuexitongPlatformPendingOverview";
 import "./XuexitongHeartbeatPanel.css";
 
 export type HeartbeatTaskView={
@@ -148,7 +149,7 @@ export function XuexitongHeartbeatPanel({course,desktop}:{
   },[desktop]);
 
   const validConfig=Number.isFinite(speed)&&speed>=0.25&&speed<=2
-    &&Number.isInteger(jobs)&&jobs>=1&&jobs<=4;
+    &&Number.isInteger(jobs)&&jobs>=1&&jobs<=8;
   // Do not expose controls for a previous course during navigation.
   const currentStatus=status?.course_key===course.course_id?status:null;
   const control=async(action:"start"|"pause"|"resume"|"stop")=>{
@@ -201,97 +202,134 @@ export function XuexitongHeartbeatPanel({course,desktop}:{
   const tasks=currentStatus?.tasks||[];
   const queue=currentStatus?.queue;
   const controls=currentStatus?.queue_controls;
+  const stateTone=statusError?"error":!currentStatus?"waiting":running?(paused?"paused":"running"):"idle";
+  const runSummary=statusError?"后台状态暂不可用，已隐藏过期数据":
+    !currentStatus?(desktop?"正在读取本机任务状态":"仅桌面端可运行"):
+    running
+      ?`${paused?"任务已暂停":"正在运行"}${queue?` · ${queue.active_chapters} 个章节进行中`:""}${queue?.pending_tasks?` · ${queue.pending_tasks} 个任务待处理`:""}`
+      :tasks.length?"上次任务已结束，可重新开始":"参数已就绪，点击开始";
+  const emptyMessage=statusError?"本机任务记录暂不可用，请刷新重试。":
+    !currentStatus?(desktop?"正在读取本机任务记录…":"请在桌面端查看本机任务记录。"):
+    "暂无任务记录。开始刷课后，章节进度会显示在这里。";
 
-  return <section className="sf-platform-settings-view sf-xxt-runtime" aria-label="学习通本地心跳任务">
-    <p className="sf-hint">
-      本地计时不代表学习通已确认完成。运行章节数来自执行器实时状态，排队任务不会算作正在运行；启动前读取最新预设，仅主动修改的参数会同步保存。
-    </p>
+  return <section className="sf-platform-settings-view sf-xxt-runtime" aria-label="某平台任务概览">
+    <section className="sf-xxt-command" aria-label="本地任务运行">
+      <div className="sf-xxt-command-head">
+        <div className="sf-xxt-run-identity">
+          <span className={`sf-xxt-run-dot sf-xxt-run-dot--${stateTone}`} aria-hidden="true"/>
+          <div>
+            <h4 className="sf-xxt-section-heading">本地任务运行</h4>
+            <p className="sf-xxt-run-summary" role="status">{runSummary}</p>
+          </div>
+        </div>
+        <div className="sf-actions actions">
+          <button type="button" className={running?"secondary":"primary"} disabled={busy||!desktop||running||!validConfig||Boolean(statusError)} onClick={()=>void control("start")}>开始</button>
+          <button type="button" className={running&&!paused?"primary":"secondary"} disabled={busy||!desktop||!controls?.pause} onClick={()=>void control("pause")}>暂停</button>
+          <button type="button" className={paused?"primary":"secondary"} disabled={busy||!desktop||!controls?.resume} onClick={()=>void control("resume")}>继续</button>
+          <button type="button" className="secondary sf-xxt-stop" disabled={busy||!desktop||!controls?.stop} onClick={()=>void control("stop")}>停止</button>
+        </div>
+      </div>
 
-    <div className="sf-settings-row">
-      <label>速度
-        <input type="number" min={0.25} max={2} step={0.25} value={speed}
-          disabled={running||busy||!desktop}
-          onChange={event=>{speedEdited.current=true;setSpeed(Number(event.target.value));}}/>
-      </label>
-      <label>并发章节
-        <input type="number" min={1} max={4} step={1} value={jobs}
-          disabled={running||busy||!desktop}
-          onChange={event=>{jobsEdited.current=true;setJobs(Number(event.target.value));}}/>
-      </label>
-      <label>任务类型
-        <select value={mediaType} disabled={running||busy||!desktop}
-          onChange={event=>setMediaType(event.target.value as "all"|"Video"|"Audio")}>
-          <option value="all">视频 + 音频</option>
-          <option value="Video">仅视频</option>
-          <option value="Audio">仅音频</option>
-        </select>
-      </label>
-      <label className="sf-check">
-        <input type="checkbox" checked={instant} disabled={running||busy||!desktop}
-          onChange={event=>setInstant(event.target.checked)}/>
-        首包申报整段完成
-      </label>
+      <div className="sf-settings-row">
+        <label>任务类型
+          <select value={mediaType} disabled={running||busy||!desktop}
+            onChange={event=>setMediaType(event.target.value as "all"|"Video"|"Audio")}>
+            <option value="all">视频 + 音频</option>
+            <option value="Video">仅视频</option>
+            <option value="Audio">仅音频</option>
+          </select>
+        </label>
+        <label>播放速度
+          <input type="number" min={0.25} max={2} step={0.25} value={speed}
+            disabled={running||busy||!desktop}
+            onChange={event=>{speedEdited.current=true;setSpeed(Number(event.target.value));}}/>
+        </label>
+        <label>并发章节
+          <input type="number" min={1} max={8} step={1} value={jobs}
+            disabled={running||busy||!desktop}
+            onChange={event=>{jobsEdited.current=true;setJobs(Number(event.target.value));}}/>
+        </label>
+      </div>
+
+      <details className="sf-xxt-advanced">
+        <summary>更多设置</summary>
+        <div className="sf-xxt-advanced-body">
+          <label className="sf-check">
+            <input type="checkbox" checked={instant} disabled={running||busy||!desktop}
+              onChange={event=>setInstant(event.target.checked)}/>
+            首包申报整段完成
+          </label>
+          <p className="sf-hint">本地计时不代表平台已确认完成；开始前会读取最新预设，只保留本页主动修改的参数。</p>
+        </div>
+      </details>
+
+      {message?<p className="sf-message">{message}</p>:null}
+      {statusError?<p className="sf-xxt-alert" role="alert">后台状态待核实，已隐藏过期数据；请刷新后操作。{statusError}</p>:null}
+    </section>
+
+    <div className="sf-xxt-summary">
+      <XuexitongPlatformPendingOverview key={course.course_id+":"+desktop} courseId={course.course_id} desktop={desktop}/>
+      <dl className="sf-stat-grid" aria-label="本地运行概览">
+        <div><dt>运行状态</dt><dd>{statusError?"状态待核实":!currentStatus?"尚未读取":running?(paused?"已暂停":"运行中"):tasks.length?"历史记录（未运行）":"空闲"}</dd></div>
+        <div><dt>正在运行章节</dt><dd>{queue?`${queue.active_chapters} / ${queue.total_chapters}`:"—"}</dd></div>
+        <div><dt>排队任务</dt><dd>{queue?queue.pending_tasks:"—"}</dd></div>
+      </dl>
     </div>
 
-    <div className="sf-actions actions">
-      <button type="button" className="primary" disabled={busy||!desktop||running||!validConfig||Boolean(statusError)} onClick={()=>void control("start")}>开始</button>
-      <button type="button" className="secondary" disabled={busy||!desktop||!controls?.pause} onClick={()=>void control("pause")}>暂停</button>
-      <button type="button" className="secondary" disabled={busy||!desktop||!controls?.resume} onClick={()=>void control("resume")}>继续</button>
-      <button type="button" className="secondary" disabled={busy||!desktop||!controls?.stop} onClick={()=>void control("stop")}>停止</button>
-      <button type="button" className="secondary" disabled={busy} onClick={()=>void refresh()}>刷新</button>
-    </div>
+    <>
+    <section className="sf-xxt-records" aria-label="任务记录">
+      <div className="sf-xxt-records-head">
+        <h4 className="sf-xxt-section-heading">任务记录 <span>本机记录 · {currentStatus?tasks.length:"—"} 项</span></h4>
+        <button type="button" className="secondary sf-xxt-refresh" aria-label="刷新本地运行状态"
+          disabled={busy||!desktop} onClick={()=>void refresh()}>刷新</button>
+      </div>
+      {tasks.length===0?<div className="sf-xxt-empty" role="status">{emptyMessage}</div>:
+      <div className="sf-xxt-table-scroll" role="region" aria-label="某平台任务状态表" tabIndex={0}>
+      <table className="sf-task-table" aria-label="心跳任务状态">
+        <thead><tr><th>任务与章节</th><th>运行状态</th><th>本地计时（非平台进度）</th><th>某平台返回状态</th></tr></thead>
+        <tbody>
+          {tasks.map(task=>{
+            const percent=localPercent(task);
+            return <tr key={task.task_id}>
+              <td><strong>{task.title||task.task_id}</strong><small className="sf-xxt-task-chapter">{task.chapter||"未知章节"}</small></td>
+              <td><span className={`sf-xxt-task-state sf-xxt-task-state--${task.state}`}>{stateLabels[task.state]||task.state}</span></td>
+              <td>
+                <div className="sf-xxt-local-time">
+                  <span>{formatDuration(task.playing_time)} / {task.duration>0?formatDuration(task.duration):"未知"}</span>
+                  <span>{percent===null?"—":`${percent}%`}</span>
+                </div>
+                {percent!==null?<div className="sf-xxt-progress" role="progressbar"
+                  aria-label={`本地计时：${task.title||task.task_id}`}
+                  aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+                  <span style={{width:`${percent}%`}}/>
+                </div>:<small className="sf-xxt-progress-unknown">时长未知，暂不显示进度</small>}
+                <small className="sf-xxt-task-chapter">本地记录 · 已发送 {task.sent_count} 次</small>
+              </td>
+              <td>
+                <strong>{task.server_confirmed?"已确认完成":task.last_send_state?"未确认完成":"待核验"}</strong>
+                <small className="sf-xxt-task-chapter">
+                  {sendLabels[task.last_send_state]||task.last_send_state||"尚未发送"}
+                  {task.server_play_time>0?` · 平台返回 ${formatDuration(task.server_play_time)}`:""}
+                </small>
+              </td>
+            </tr>;
+          })}
+        </tbody>
+      </table>
+      </div>}
+    </section>
 
-    {message?<p className="sf-message">{message}</p>:null}
-    {statusError?<p role="alert">后台状态待核实，已隐藏过期数据；请刷新后操作。{statusError}</p>:null}
-
-    <h4 className="sf-xxt-section-heading">运行概览</h4>
-    <dl className="sf-stat-grid">
-      <div><dt>运行状态</dt><dd>{statusError?"状态待核实":!currentStatus?"尚未读取":running?(paused?"已暂停":"运行中"):tasks.length?"历史记录（未运行）":"空闲"}</dd></div>
-      <div><dt>本地已申报</dt><dd>{currentStatus?.heartbeats.sent??0}</dd></div>
-      <div><dt>服务端确认</dt><dd>{currentStatus?.heartbeats.server_confirmed??0}</dd></div>
-      <div><dt>正在运行章节</dt><dd>{queue?`${queue.active_chapters} / ${queue.total_chapters}`:"—"}</dd></div>
-      <div><dt>排队章节</dt><dd>{queue?queue.queued_chapters:"—"}</dd></div>
-      <div><dt>排队任务</dt><dd>{queue?queue.pending_tasks:"—"}</dd></div>
-      <div><dt>任务数</dt><dd>{currentStatus?.task_count??0}</dd></div>
-      <div><dt>运行 ID</dt><dd>{currentStatus?.run_id||"—"}</dd></div>
-      <div><dt>当前配置</dt><dd>{running&&currentStatus?`${currentStatus.config.speed}x / ${currentStatus.config.jobs} 并发`:"—"}</dd></div>
-    </dl>
-
-    <div className="sf-xxt-section-heading">任务记录 <span>{tasks.length} 项</span></div>
-    {tasks.length===0?<div className="sf-xxt-empty" role="status">暂无任务记录，开始后将在这里显示执行状态。</div>:
-    <div className="sf-xxt-table-scroll" role="region" aria-label="学习通任务状态表" tabIndex={0}>
-    <table className="sf-task-table" aria-label="心跳任务状态">
-      <thead><tr><th>任务与章节</th><th>运行状态</th><th>本地计时（非平台进度）</th><th>学习通返回状态</th><th>最近一次请求</th></tr></thead>
-      <tbody>
-        {tasks.map(task=>{
-          const percent=localPercent(task);
-          return <tr key={task.task_id}>
-            <td><strong>{task.title||task.task_id}</strong><small className="sf-xxt-task-chapter">{task.chapter||"未知章节"}</small></td>
-            <td><span className={`sf-xxt-task-state sf-xxt-task-state--${task.state}`}>{stateLabels[task.state]||task.state}</span></td>
-            <td>
-              <div className="sf-xxt-local-time">
-                <span>{formatDuration(task.playing_time)} / {task.duration>0?formatDuration(task.duration):"未知"}</span>
-                <span>{percent===null?"—":`${percent}%`}</span>
-              </div>
-              {percent!==null?<div className="sf-xxt-progress" role="progressbar"
-                aria-label={`本地计时：${task.title||task.task_id}`}
-                aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-                <span style={{width:`${percent}%`}}/>
-              </div>:<small className="sf-xxt-progress-unknown">时长未知，暂不显示进度</small>}
-              <small className="sf-xxt-task-chapter">本地记录 · 已发送 {task.sent_count} 次</small>
-            </td>
-            <td>
-              <strong>{task.server_confirmed?"已确认完成":task.last_send_state?"未确认完成":"待核验"}</strong>
-              <small className="sf-xxt-task-chapter">
-                {task.server_play_time>0?`平台返回 ${formatDuration(task.server_play_time)}`:"未获取可确认的平台观看时长"}
-              </small>
-            </td>
-            <td>{sendLabels[task.last_send_state]||task.last_send_state}</td>
-          </tr>;
-        })}
-      </tbody>
-    </table>
-    </div>}
+    <details className="sf-xxt-run-diagnostics">
+      <summary>运行详情</summary>
+      <dl className="sf-xxt-run-details">
+        <div><dt>排队章节</dt><dd>{queue?.queued_chapters??"—"}</dd></div>
+        <div><dt>本地已申报</dt><dd>{currentStatus?.heartbeats.sent??"—"}</dd></div>
+        <div><dt>服务端确认</dt><dd>{currentStatus?.heartbeats.server_confirmed??"—"}</dd></div>
+        <div><dt>任务数</dt><dd>{currentStatus?.task_count??"—"}</dd></div>
+        <div><dt>当前配置</dt><dd>{running&&currentStatus?`${currentStatus.config.speed}x / ${currentStatus.config.jobs} 并发`:"—"}</dd></div>
+        <div><dt>运行 ID</dt><dd>{currentStatus?.run_id||"—"}</dd></div>
+      </dl>
+    </details>
 
     <details className="sf-xxt-log">
       <summary>运行日志（最近 {logs.length} 条）{logsUnavailable?" · 日志暂不可用":""}</summary>
@@ -302,5 +340,6 @@ export function XuexitongHeartbeatPanel({course,desktop}:{
         </li>)}
       </ul>
     </details>
+    </>
   </section>;
 }

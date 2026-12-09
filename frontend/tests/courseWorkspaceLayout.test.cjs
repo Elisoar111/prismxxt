@@ -14,11 +14,19 @@ test("course workspace has one compact content heading and a back action",()=>{
  assert.match(css,/\.sf-course-context\{display:flex/);
  assert.match(css,/\.sf-course-context\{flex-basis:100%/);
 });
-test("four catalog panels share the resource heading and course-specific identity",()=>{
+test("the single catalog panel keeps the resource heading and course-specific identity",()=>{
  const workspace=app.slice(app.indexOf("const renderCourseWorkspace="),app.indexOf("const activeSelectedCourse="));
- assert.equal((workspace.match(/title="课程章节与资源"/g)||[]).length,4);
- for(const platform of ["ucampus","xuexitong","yuketang"]) {
-  assert.ok(workspace.includes('key={"'+platform+'-catalog:"+course.course_id}'));
- }
- assert.ok(workspace.includes('key={"chapters:"+course.course_id}'));
+ assert.equal((workspace.match(/title="课程章节与资源"/g)||[]).length,1);
+ assert.ok(workspace.includes('key={"xuexitong-catalog:"+course.course_id}'));
+ assert.ok(workspace.includes('id={scope+"chapters"}'));
+});
+test("the chapter catalog is a right sidebar that can be hidden",()=>{
+  const workspace=app.slice(app.indexOf("const renderCourseWorkspace="),app.indexOf("const activeSelectedCourse="));
+  assert.match(app,/const \[courseCatalogOpen,setCourseCatalogOpen\]/);
+  assert.match(workspace,/className="sf-course-catalog"/);
+  assert.match(workspace,/hidden=\{!courseCatalogOpen\}/);
+  assert.match(workspace,/className="secondary sf-course-catalog-action"/);
+  assert.match(workspace,/className="sf-course-catalog-backdrop"/);
+  assert.match(css,/sf-course-workspace\.sf-catalog-open \.sf-course-body\{/);
+  assert.match(css,/\.sf-shell \.sf-course-catalog\{/);
 });

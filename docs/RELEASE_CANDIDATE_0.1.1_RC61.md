@@ -1,4 +1,4 @@
-# 学序 StudyFlow v0.1.1-rc.61｜共享题库 Token 管理升级
+# prismxxt StudyFlow v0.1.1-rc.61｜共享题库 Token 管理升级
 
 ## 本次更新
 

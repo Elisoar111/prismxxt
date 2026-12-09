@@ -96,12 +96,13 @@ jobs:
         run: |
           set -euo pipefail
           version=$(python -c 'import json; print(json.load(open("src-tauri/tauri.conf.json", encoding="utf-8"))["version"])')
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.?[0-9]+$ ]]; then
             echo "Skipping non-RC version: $version."
             exit 0
           fi
           tag="v${version}"
-          notes_file="docs/RELEASE_CANDIDATE_${version/-rc./_RC}.md"
+          notes_version=$(printf '%s' "$version" | sed -E 's/-rc\.?([0-9]+)/_RC\1/')
+          notes_file="docs/RELEASE_CANDIDATE_${notes_version}.md"
           if [ ! -s "$notes_file" ]; then
             echo "Missing version-matched release notes: $notes_file"
             exit 1

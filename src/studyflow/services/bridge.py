@@ -1,71 +1,121 @@
 """Versioned JSON-lines local IPC for the packaged Tauri sidecar.
 
-Errors have fixed public codes. Private credentials, raw server payloads and
+Only the Xuexitong platform is served here. The operation names are the contract with
+src-tauri/src/lib.rs: its allow-list is fail-closed, so an operation that is not
+listed below is also rejected on the Rust side, and an operation listed here but
+missing there never reaches this process.
+
+Errors have fixed public codes. Private credentials, raw upstream payloads and
 identifiers never appear in logs or error output.
 """
 from __future__ import annotations
 
 import atexit
 import json
+import re
 import sys
-from datetime import datetime, timezone
+import threading
 from contextlib import redirect_stdout
 from typing import Any
+from urllib.parse import urlsplit
 
-from studyflow.platforms.zhidao.adapter import ZhidaoAdapter
-from studyflow.platforms.zhidao.zhs_knowledge_detail import read_knowledge_detail as read_zhs_knowledge_detail
-from studyflow.platforms.zhidao.zhs_settings import read_settings as read_zhs_settings, save_settings as save_zhs_settings
-from studyflow.platforms.zhidao import qr_runtime
-from studyflow.platforms.zhidao.cookie_import import import_cookie
-from studyflow.platforms.zhidao.legacy_runtime import (
-    refresh_progress as refresh_zhidao_progress, verify_course as verify_zhidao_course,
-    resolve_course as resolve_zhidao_course, get_player_settings as get_zhidao_player_settings,
-    save_player_settings as save_zhidao_player_settings, diagnose_server as diagnose_zhidao_server,
-    clear_session as clear_zhidao_session, clear_course_cache as clear_zhidao_course_cache,
-    read_document as read_zhidao_document,
-    read_course_detail as read_zhidao_course_detail,
-    consent_status as get_consent_status, accept_consent as accept_studyflow_consent,
-)
-
-# Best-effort cleanup when the persistent JSONL process reaches normal EOF.
-atexit.register(qr_runtime.cancel)
+from studyflow.core import paths as core_paths
 from studyflow.platforms.xuexitong.adapter import XuexitongAdapter
 from studyflow.platforms.xuexitong import credentials as xuexitong_credentials
 from studyflow.platforms.xuexitong import settings as xuexitong_settings
-from studyflow.services.xuexitong_heartbeat_bridge import dispatch as xuexitong_heartbeat_dispatch
-from studyflow.services.ucampus_socket_diagnostics import diagnose_legacy_socket
-from studyflow.services import ucampus_fabricated_bridge
-from studyflow.services.ucampus_fabricated_bridge import dispatch as ucampus_fabricated_dispatch
-from studyflow.services import xuexitong_heartbeat_bridge
-from studyflow.platforms.yuketang.adapter import YuketangAdapter
-from studyflow.platforms.ucampus.adapter import UCampusAdapter, UCampusCatalogError
-from studyflow.platforms.ucampus.course_progress import UCampusProgressReader, UCampusProgressError
-from studyflow.platforms.ucampus import credentials as ucampus_credentials
-from studyflow.platforms.ucampus import readonly_monitor as ucampus_monitor
-from studyflow.platforms.ucampus.sso_login import (authenticate as ucampus_authenticate,
-    enrich_school_from_account as ucampus_enrich_school, UCampusLoginError)
-from studyflow.platforms.yuketang import credentials
-from studyflow.services.yuketang_progress import RUN_ID, read_session_progress
+from studyflow.platforms.xuexitong.browser import ai as xuexitong_ai
+from studyflow.platforms.xuexitong.browser import cdp as browser_cdp
+from studyflow.platforms.xuexitong.browser import engine as automation_engine
+from studyflow.platforms.xuexitong.browser import launcher as browser_launcher
+from studyflow.platforms.xuexitong.browser import paper as quiz_paper
+from studyflow.platforms.xuexitong.browser import progress as xuexitong_progress
+from studyflow.platforms.xuexitong.browser import quiz_action
+from studyflow.services import consent as consent_store
 from studyflow.services import update_manager
-from studyflow.platforms.yuketang.legacy_config import read_settings as get_original_ykt_settings, save_settings as save_original_ykt_settings
+from studyflow.services import xuexitong_login
+from studyflow.services import xuexitong_heartbeat_bridge
 
 MAX_LINE = 600000
-ADAPTERS = {"zhidao": ZhidaoAdapter(), "yuketang": YuketangAdapter(),
-            "xuexitong": XuexitongAdapter(), "ucampus": UCampusAdapter()}
+ADAPTERS = {"xuexitong": XuexitongAdapter()}
+
+#: A course key is the composite "courseId:classId:cpi" triple, never free text.
+COURSE_KEY = re.compile(r"[0-9]{1,24}:[0-9]{1,24}:[0-9]{1,24}")
+CHAPTER_ID = re.compile(r"[0-9]{1,24}")
+RUN_ID = re.compile(r"[0-9a-fA-F]{1,64}")
+
+#: Only Chaoxing hosts may be opened in the user's browser by request.
+ALLOWED_HOSTS = ("chaoxing.com",)
+
+_ENGINE: automation_engine.AutomationEngine | None = None
+_ENGINE_ACCOUNT = ""
+_ENGINE_LOCK = threading.Lock()
 
 
-def _clear_ucampus_monitor_safely() -> bool:
-    """After changing login, protect the account even if its old checkpoint is locked.
+def _shutdown() -> None:
+    if _ENGINE is not None:
+        try:
+            _ENGINE.stop()
+        except Exception:  # noqa: BLE001 - shutdown must never raise
+            pass
 
-    The stored checkpoint has an account fingerprint, so a failed delete is
-    fail-closed. Surface a warning separately; never call successful login
-    "credential save failed" merely because checkpoint cleanup failed.
-    """
+
+atexit.register(_shutdown)
+
+
+def _safe_host(url: str) -> str:
+    """Return "" when the URL may be opened, else a stable error code."""
+    if not isinstance(url, str) or not 0 < len(url) <= 2048:
+        return "INVALID_REQUEST"
+    if any(char in url for char in ("\r", "\n", "\x00")):
+        return "INVALID_REQUEST"
     try:
-        ucampus_monitor.configure(None, None, False)
-        return True
-    except Exception:
-        return False
+        parts = urlsplit(url)
+    except ValueError:
+        return "INVALID_REQUEST"
+    if parts.scheme != "https" or not parts.hostname:
+        return "INVALID_REQUEST"
+    if parts.username or parts.password:
+        return "INVALID_REQUEST"
+    host = parts.hostname.lower()
+    if not any(host == allowed or host.endswith("." + allowed) for allowed in ALLOWED_HOSTS):
+        return "INVALID_REQUEST"
+    return ""
+
+
+def _account_fingerprint() -> str:
+    """Progress must never resume another account's chapters; "" means unknown."""
+    try:
+        cookie = xuexitong_credentials.load()
+    except Exception:  # noqa: BLE001 - a missing store is not an error here
+        return ""
+    return xuexitong_progress.account_fingerprint(cookie) if cookie else ""
+
+
+def _engine() -> automation_engine.AutomationEngine:
+    """One engine per account; a live run is never swapped out from under itself."""
+    global _ENGINE, _ENGINE_ACCOUNT
+    account = _account_fingerprint() or "local"
+    with _ENGINE_LOCK:
+        live = _ENGINE is not None and _ENGINE.state in (
+            automation_engine.STATE_RUNNING, automation_engine.STATE_PAUSED,
+            automation_engine.STATE_STOPPING)
+        if _ENGINE is None or (account != _ENGINE_ACCOUNT and not live):
+            _ENGINE = automation_engine.AutomationEngine(account=account)
+            _ENGINE_ACCOUNT = account
+        return _ENGINE
+
+
+def _browser_payload(status: dict[str, Any] | None = None) -> dict[str, Any]:
+    data = status if isinstance(status, dict) else browser_launcher.status(browser_cdp.DEFAULT_PORT)
+    return {
+        "running": bool(data.get("running")),
+        "port": int(data.get("port") or browser_cdp.DEFAULT_PORT),
+        "url": data.get("url") or None,
+        "browser": data.get("browser") or None,
+        "profile_dir": str(data.get("profile_dir") or ""),
+        "installed": bool(data.get("installed", True)),
+        "message": str(data.get("message") or ""),
+    }
 
 
 def _course_payload(course):
@@ -73,7 +123,7 @@ def _course_payload(course):
         "platform": course.platform.value, "course_id": course.course_id, "title": course.title,
         "progress_percent": course.progress_percent, "course_type": course.course_type,
         "stale": course.stale, "progress_evidence": course.progress_evidence,
-        "verified_at": course.verified_at,
+        "verified_at": course.verified_at, "cover_url": course.cover_url,
     }
     # Optional marker is exposed only when provided by a verified account adapter.
     if course.session_marker is not None:
@@ -83,14 +133,44 @@ def _course_payload(course):
     return payload
 
 
+def _ok(request_id: Any, data: Any) -> dict[str, Any]:
+    return {"id": request_id, "ok": True, "data": data}
+
+
+def _fail(request_id: Any, code: str) -> dict[str, Any]:
+    return {"id": request_id, "ok": False, "error": code}
+
+
+def _automation_start(engine: automation_engine.AutomationEngine, request: dict[str, Any]) -> dict[str, Any]:
+    course_id = request.get("course_id")
+    chapter_id = request.get("chapter_id")
+    if not isinstance(course_id, str) or not COURSE_KEY.fullmatch(course_id):
+        return {"error": "INVALID_REQUEST"}
+    if chapter_id is not None and (not isinstance(chapter_id, str)
+                                   or not CHAPTER_ID.fullmatch(chapter_id)):
+        return {"error": "INVALID_REQUEST"}
+    options = request.get("options")
+    if options is not None and not isinstance(options, dict):
+        return {"error": "INVALID_REQUEST"}
+    try:
+        return {"data": engine.start({"course_id": course_id, "chapter_id": chapter_id or "",
+                                      "options": options or {}})}
+    except automation_engine.EngineError as exc:
+        return {"error": exc.code}
+    except Exception:  # Never expose implementation detail or break JSONL on start.
+        return {"error": automation_engine.ERROR_AUTOMATION_FAILED}
+
+
 def dispatch(request: dict[str, Any]) -> dict[str, Any]:
     request_id = request.get("id")
     if not isinstance(request_id, str) or not 0 < len(request_id) <= 128:
         return {"id": None, "ok": False, "error": "INVALID_REQUEST"}
     if request.get("version") != 1:
-        return {"id": request_id, "ok": False, "error": "UNSUPPORTED_VERSION"}
+        return _fail(request_id, "UNSUPPORTED_VERSION")
     operation = request.get("operation")
-    if operation in ("updates.settings.get", "updates.settings.save", "updates.check", "updates.download", "updates.changelog", "updates.latest", "updates.sources"):
+
+    if operation in ("updates.settings.get", "updates.settings.save", "updates.check",
+                     "updates.download", "updates.changelog", "updates.latest", "updates.sources"):
         try:
             if operation == "updates.latest":
                 data = update_manager.latest()
@@ -107,38 +187,32 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
                                                 request.get("previous_version"),
                                                 request.get("history"))
             else:
-                data = update_manager.download(request.get("current_version"), request.get("release_version"))
-            return {"id": request_id, "ok": True, "data": data}
+                data = update_manager.download(request.get("current_version"),
+                                               request.get("release_version"))
+            return _ok(request_id, data)
         except update_manager.updater.UpdateError as exc:
-            return {"id": request_id, "ok": False, "error": exc.code}
+            return _fail(request_id, exc.code)
         except ValueError:
-            return {"id": request_id, "ok": False, "error": "INVALID_UPDATE_SETTINGS"}
+            return _fail(request_id, "INVALID_UPDATE_SETTINGS")
         except OSError:
-            return {"id": request_id, "ok": False, "error": "UPDATE_STORAGE_FAILED"}
+            return _fail(request_id, "UPDATE_STORAGE_FAILED")
         except Exception:
-            return {"id": request_id, "ok": False, "error": "UPDATE_FAILED"}
-    heartbeat = xuexitong_heartbeat_dispatch(operation, request)
-    if heartbeat is not None:
-        if heartbeat.get("ok") is True:
-            return {"id": request_id, "ok": True, "data": heartbeat}
-        return {"id": request_id, "ok": False,
-                "error": str(heartbeat.get("error") or "XUEXITONG_INTERNAL_ERROR")}
-    uc_fabricated = ucampus_fabricated_dispatch(operation, request)
-    if uc_fabricated is not None:
-        if uc_fabricated.get("ok") is True:
-            return {"id": request_id, "ok": True, "data": uc_fabricated}
-        return {"id": request_id, "ok": False,
-                "error": str(uc_fabricated.get("error") or "UCAMPUS_RUNTIME_UNAVAILABLE")}
-    if operation == "ucampus.socket.diagnose":
-        socket_status = diagnose_legacy_socket()
-        if socket_status.get("ok") is True:
-            return {"id": request_id, "ok": True, "data": socket_status}
-        return {"id": request_id, "ok": False,
-                "error": str(socket_status.get("error") or "UCAMPUS_SOCKET_TRANSPORT_UNKNOWN")}
+            return _fail(request_id, "UPDATE_FAILED")
+
+    if operation in ("studyflow.consent.status", "studyflow.consent.accept"):
+        try:
+            data = consent_store.status() if operation.endswith("status") else consent_store.accept()
+            return _ok(request_id, data)
+        except OSError:
+            return _fail(request_id, "CONSENT_STORAGE_FAILED")
+        except Exception:
+            return _fail(request_id, "CONSENT_UNAVAILABLE")
+
     if operation in ("questionbank.providers", "questionbank.tokens.list",
                      "questionbank.tokens.add", "questionbank.tokens.select",
                      "questionbank.tokens.remove", "questionbank.tokens.import",
-                     "questionbank.tokens.rotation", "questionbank.tokens.check", "questionbank.query"):
+                     "questionbank.tokens.rotation", "questionbank.tokens.check",
+                     "questionbank.query"):
         from studyflow.services import question_bank as bank
         try:
             if operation in ("questionbank.providers", "questionbank.tokens.list"):
@@ -154,511 +228,327 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
                 data = bank.check_token(request.get("token_id"), request.get("include_quota", False))
             elif operation == "questionbank.tokens.select":
                 data = bank.select_token(request.get("token_id"))
-            elif operation == "questionbank.tokens.remove":
-                data = bank.remove_token(request.get("token_id"))
-            else:
+            elif operation == "questionbank.query":
                 data = bank.query_question(request.get("provider_id"),
-                                           request.get("question"),
-                                           request.get("token_id"))
-            return {"id": request_id, "ok": True, "data": data}
+                                           request.get("question"), request.get("token_id"))
+            else:
+                data = bank.remove_token(request.get("token_id"))
+            return _ok(request_id, data)
         except bank.QuestionBankError as exc:
-            return {"id": request_id, "ok": False, "error": exc.code}
+            return _fail(request_id, exc.code)
         except Exception:
             # No question content, upstream request URL or token in errors.
-            return {"id": request_id, "ok": False, "error": "QUESTIONBANK_UNAVAILABLE"}
+            return _fail(request_id, "QUESTIONBANK_UNAVAILABLE")
+
     if operation == "ping":
-        return {"id": request_id, "ok": True, "data": {"version": 1, "service": "studyflow"}}
-    if operation in ("zhidao.qr.start", "zhidao.qr.status", "zhidao.qr.cancel"):
-        try:
-            if operation == "zhidao.qr.start":
-                data = qr_runtime.start()
-            elif operation == "zhidao.qr.cancel":
-                data = qr_runtime.cancel()
-            else:
-                data = qr_runtime.status()
-            return {"id": request_id, "ok": True, "data": data}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "ZHIDAO_QR_UNAVAILABLE"}
-    if operation == "zhidao.cookie.import":
-        try:
-            data = import_cookie(request.get("content"), request.get("mode"))
-            return {"id": request_id, "ok": True, "data": data}
-        except ValueError:
-            return {"id": request_id, "ok": False, "error": "INVALID_COOKIE_IMPORT"}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "COOKIE_IMPORT_FAILED"}
+        return _ok(request_id, {"version": 1, "service": "studyflow"})
+
     if operation == "platform.status":
-        result = []
-        for name, adapter in ADAPTERS.items():
-            try:
-                info = adapter.connection_info()
-                result.append({"platform": name, "connected": info.connected, "message": info.message})
-            except Exception:
-                result.append({"platform": name, "connected": False, "message": "平台状态检测失败"})
-        return {"id": request_id, "ok": True, "data": result}
+        try:
+            info = ADAPTERS["xuexitong"].connection_info()
+            data = [{"platform": "xuexitong", "connected": bool(info.connected),
+                     "message": info.message}]
+        except Exception:
+            data = [{"platform": "xuexitong", "connected": False, "message": "平台状态检测失败"}]
+        return _ok(request_id, data)
+
     if operation == "courses.list":
         platform = request.get("platform")
         if not isinstance(platform, str) or platform not in ADAPTERS:
-            return {"id": request_id, "ok": False, "error": "UNKNOWN_PLATFORM"}
+            return _fail(request_id, "UNKNOWN_PLATFORM")
         try:
             courses = ADAPTERS[platform].list_courses()
-        except UCampusCatalogError as exc:
-            # Keep only stable diagnostics; never return arbitrary exception text.
-            allowed = {"UCAMPUS_SESSION_MISSING", "UCAMPUS_SESSION_EXPIRED",
-                       "UCAMPUS_CATALOG_UNAVAILABLE", "UCAMPUS_CATALOG_FORMAT_UNVERIFIED"}
-            code = str(exc) if platform == "ucampus" and str(exc) in allowed else "PLATFORM_NOT_READY"
-            return {"id": request_id, "ok": False, "error": code}
         except Exception:
-            return {"id": request_id, "ok": False, "error": "PLATFORM_NOT_READY"}
-        return {"id": request_id, "ok": True, "data": [_course_payload(c) for c in courses]}
-    if operation == "ucampus.progress.verify":
-        course_id = request.get("course_id")
-        unit_id = request.get("unit_id")
-        if (not isinstance(course_id, str) or not 1 <= len(course_id) <= 128
-                or not isinstance(unit_id, str) or not 1 <= len(unit_id) <= 128):
-            return {"id": request_id, "ok": False, "error": "INVALID_REQUEST"}
+            return _fail(request_id, "PLATFORM_NOT_READY")
+        return _ok(request_id, [_course_payload(course) for course in courses])
+
+    if operation in ("xuexitong.chapters.list", "xuexitong.chapter.tasks",
+                    "xuexitong.course.pending"):
+        course_key = request.get("course_id")
+        if not isinstance(course_key, str) or not COURSE_KEY.fullmatch(course_key):
+            return _fail(request_id, "INVALID_REQUEST")
         try:
-            rows = UCampusProgressReader().list_tasks(course_id, unit_id)
-            data = {
-                "course_id": course_id, "unit_id": unit_id,
-                "verified_at": datetime.now(timezone.utc).isoformat(),
-                "total": len(rows),
-                "passed": sum(row.get("completed") is True for row in rows),
-                "not_passed": sum(row.get("completed") is False for row in rows),
-                "unknown": sum(row.get("completed") is None for row in rows),
-                "required_total": sum(row.get("required") is True for row in rows),
-                "required_passed": sum(row.get("required") is True
-                                       and row.get("completed") is True for row in rows),
-                "tasks": [{"id": row["id"], "type": row.get("type", "unknown"),
-                           "required": row.get("required"),
-                           "completed": row.get("completed")} for row in rows],
-            }
-            return {"id": request_id, "ok": True, "data": data}
-        except UCampusProgressError as exc:
-            return {"id": request_id, "ok": False, "error": str(exc)}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "UCAMPUS_PROGRESS_UNAVAILABLE"}
-    if operation in ("ucampus.units.list", "ucampus.unit.tasks"):
-        course_id = request.get("course_id")
-        unit_id = request.get("unit_id")
-        if (not isinstance(course_id, str) or not 1 <= len(course_id) <= 128
-                or (operation == "ucampus.unit.tasks"
-                    and (not isinstance(unit_id, str) or not 1 <= len(unit_id) <= 128))):
-            return {"id": request_id, "ok": False, "error": "INVALID_REQUEST"}
-        try:
-            reader = UCampusProgressReader()
-            if operation == "ucampus.units.list":
-                data = reader.list_units(course_id)
-            else:
-                data = reader.list_tasks(course_id, unit_id)
-            return {"id": request_id, "ok": True, "data": data}
-        except UCampusProgressError as exc:
-            return {"id": request_id, "ok": False, "error": str(exc)}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "UCAMPUS_PROGRESS_UNAVAILABLE"}
-    if operation in ("ucampus.monitor.status", "ucampus.monitor.tick", "ucampus.monitor.configure"):
-        try:
-            if operation == "ucampus.monitor.status":
-                data = ucampus_monitor.status()
-            elif operation == "ucampus.monitor.tick":
-                data = ucampus_monitor.tick()
-            else:
-                data = ucampus_monitor.configure(
-                    request.get("course_id"), request.get("unit_id"),
-                    request.get("enabled"))
-            return {"id": request_id, "ok": True, "data": data}
-        except ucampus_monitor.UCampusMonitorError as exc:
-            allowed = {"INVALID_REQUEST", "UCAMPUS_SESSION_MISSING",
-                       "UCAMPUS_MONITOR_STORAGE_FAILED"}
-            code = str(exc)
-            return {"id": request_id, "ok": False,
-                    "error": code if code in allowed else "UCAMPUS_MONITOR_UNAVAILABLE"}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "UCAMPUS_MONITOR_UNAVAILABLE"}
-    if operation == "ucampus.session.info":
-        try:
-            return {"id": request_id, "ok": True, "data": ucampus_credentials.status()}
-        except ucampus_credentials.SessionStorageError:
-            return {"id": request_id, "ok": False, "error": "UCAMPUS_CREDENTIAL_STORAGE_FAILED"}
-    if operation == "ucampus.session.login":
-        try:
-            # The username/password only live inside this one request. Persist
-            # exclusively the returned provider JWT, never either plaintext field.
-            config = ucampus_authenticate(request.get("username"), request.get("password"))
-            config = ucampus_enrich_school(config)
-        except UCampusLoginError as exc:
-            allowed = {"INVALID_UCAMPUS_LOGIN", "UCAMPUS_LOGIN_UNAVAILABLE",
-                       "UCAMPUS_LOGIN_REJECTED", "UCAMPUS_LOGIN_FORMAT_UNVERIFIED",
-                       "UCAMPUS_LOGIN_VERIFICATION_REQUIRED", "UCAMPUS_LOGIN_RATE_LIMITED"}
-            code = str(exc)
-            return {"id": request_id, "ok": False,
-                    "error": code if code in allowed else "UCAMPUS_LOGIN_UNAVAILABLE"}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "UCAMPUS_LOGIN_UNAVAILABLE"}
-        try:
-            ucampus_fabricated_bridge.reset_runner()
-            ucampus_credentials.save(config.__dict__)
-            monitor_reset = _clear_ucampus_monitor_safely()
-            return {"id": request_id, "ok": True, "data": {
-                "saved": True, "variant": "ai", "monitor_reset": monitor_reset}}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "UCAMPUS_CREDENTIAL_STORAGE_FAILED"}
-    if operation == "ucampus.session.configure":
-        try:
-            # Official WebView and manual Cookie imports must receive the same
-            # account-school enrichment already used by direct SSO login.
-            # Never replace a valid user session if that optional GET fails.
-            config = ucampus_credentials.UCampusConfig.from_dict(request.get("configuration"))
-            try:
-                config = ucampus_enrich_school(config)
-            except Exception:
-                pass
-            ucampus_fabricated_bridge.reset_runner()
-            ucampus_credentials.save(config.__dict__)
-            monitor_reset = _clear_ucampus_monitor_safely()
-            return {"id": request_id, "ok": True, "data": {
-                "saved": True, "monitor_reset": monitor_reset}}
+            if operation == "xuexitong.chapters.list":
+                return _ok(request_id, ADAPTERS["xuexitong"].list_chapters(course_key))
+            if operation == "xuexitong.course.pending":
+                return _ok(request_id, ADAPTERS["xuexitong"].pending_tasks(course_key))
+            chapter_id = request.get("chapter_id")
+            if not isinstance(chapter_id, str) or not CHAPTER_ID.fullmatch(chapter_id):
+                return _fail(request_id, "INVALID_REQUEST")
+            return _ok(request_id, ADAPTERS["xuexitong"].list_chapter_tasks(course_key, chapter_id))
         except ValueError:
-            return {"id": request_id, "ok": False, "error": "INVALID_UCAMPUS_CONFIG"}
+            return _fail(request_id, "INVALID_REQUEST")
         except Exception:
-            return {"id": request_id, "ok": False, "error": "UCAMPUS_CREDENTIAL_STORAGE_FAILED"}
-    if operation == "ucampus.session.clear":
-        try:
-            ucampus_fabricated_bridge.reset_runner()
-            ucampus_credentials.clear()
-            monitor_reset = _clear_ucampus_monitor_safely()
-            return {"id": request_id, "ok": True, "data": {
-                "cleared": True, "monitor_reset": monitor_reset}}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "UCAMPUS_CREDENTIAL_STORAGE_FAILED"}
+            return _fail(request_id, "PLATFORM_NOT_READY")
+
     if operation == "xuexitong.settings.get":
         try:
-            return {"id": request_id, "ok": True, "data": xuexitong_settings.read()}
+            return _ok(request_id, xuexitong_settings.read())
         except Exception:
-            return {"id": request_id, "ok": False, "error": "XUEXITONG_SETTINGS_UNAVAILABLE"}
+            return _fail(request_id, "XUEXITONG_SETTINGS_UNAVAILABLE")
     if operation == "xuexitong.settings.save":
         try:
-            data = xuexitong_settings.save(request.get("settings"))
-            return {"id": request_id, "ok": True, "data": data}
+            return _ok(request_id, xuexitong_settings.save(request.get("settings")))
         except ValueError:
-            return {"id": request_id, "ok": False, "error": "INVALID_XUEXITONG_SETTINGS"}
+            return _fail(request_id, "INVALID_XUEXITONG_SETTINGS")
         except Exception:
-            return {"id": request_id, "ok": False, "error": "XUEXITONG_SETTINGS_UNAVAILABLE"}
-    if operation == "xuexitong.chapter.tasks":
-        course_key = request.get("course_id")
-        chapter_id = request.get("chapter_id")
-        if (not isinstance(course_key, str) or len(course_key) > 96
-                or not isinstance(chapter_id, str) or not 1 <= len(chapter_id) <= 24):
-            return {"id": request_id, "ok": False, "error": "INVALID_REQUEST"}
+            return _fail(request_id, "XUEXITONG_SETTINGS_UNAVAILABLE")
+
+    if operation in ("xuexitong.cache.get", "xuexitong.cache.clear"):
         try:
-            data = ADAPTERS["xuexitong"].list_chapter_tasks(course_key, chapter_id)
-            return {"id": request_id, "ok": True, "data": data}
-        except (ValueError, TypeError):
-            return {"id": request_id, "ok": False, "error": "INVALID_REQUEST"}
-        except LookupError:
-            return {"id": request_id, "ok": False, "error": "COURSE_NOT_FOUND"}
+            base = core_paths.install_root()
+            data = (quiz_paper.cache_status(base) if operation.endswith(".get")
+                    else quiz_paper.clear_cache(base))
+            return _ok(request_id, data)
         except Exception:
-            return {"id": request_id, "ok": False, "error": "PLATFORM_NOT_READY"}
-    if operation == "xuexitong.session.configure":
+            return _fail(request_id, "XUEXITONG_CACHE_UNAVAILABLE")
+
+    if operation in ("xuexitong.session.configure", "xuexitong.session.clear"):
+        xuexitong_login.cancel_pending_qr()
+        # A new login must not inherit the previous account's in-flight work.
         if not xuexitong_heartbeat_bridge.reset_for_credentials_change():
-            return {"id": request_id, "ok": False, "error": "XUEXITONG_TASK_STOP_TIMEOUT"}
+            return _fail(request_id, "XUEXITONG_TASK_STOP_TIMEOUT")
+        if operation == "xuexitong.session.clear":
+            try:
+                xuexitong_credentials.clear()
+                xuexitong_login.session_handoff.clear()
+                return _ok(request_id, {"cleared": True})
+            except Exception:
+                return _fail(request_id, "XUEXITONG_CREDENTIAL_STORAGE_FAILED")
         try:
             xuexitong_credentials.save(request.get("cookie"))
-            return {"id": request_id, "ok": True, "data": {"saved": True}}
+            xuexitong_login.session_handoff.clear()
+            return _ok(request_id, {"saved": True})
         except ValueError:
-            return {"id": request_id, "ok": False, "error": "INVALID_XUEXITONG_COOKIE"}
+            return _fail(request_id, "INVALID_XUEXITONG_COOKIE")
         except Exception:
-            return {"id": request_id, "ok": False, "error": "XUEXITONG_CREDENTIAL_STORAGE_FAILED"}
-    if operation == "xuexitong.session.clear":
-        if not xuexitong_heartbeat_bridge.reset_for_credentials_change():
-            return {"id": request_id, "ok": False, "error": "XUEXITONG_TASK_STOP_TIMEOUT"}
-        try:
-            xuexitong_credentials.clear()
-            return {"id": request_id, "ok": True, "data": {"cleared": True}}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "XUEXITONG_CREDENTIAL_STORAGE_FAILED"}
-    if operation == "xuexitong.chapters.list":
-        course_key = request.get("course_id")
-        if not isinstance(course_key, str) or len(course_key) > 96:
-            return {"id": request_id, "ok": False, "error": "INVALID_REQUEST"}
-        try:
-            return {"id": request_id, "ok": True,
-                    "data": ADAPTERS["xuexitong"].list_chapters(course_key)}
-        except ValueError:
-            return {"id": request_id, "ok": False, "error": "INVALID_REQUEST"}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "PLATFORM_NOT_READY"}
-    if operation in ("zhidao.progress.sync", "zhidao.progress.verify"):
-        try:
-            if operation == "zhidao.progress.sync":
-                snapshot = refresh_zhidao_progress()
-            else:
-                course_key = request.get("course_key")
-                if not isinstance(course_key, str) or len(course_key) != 64:
-                    return {"id": request_id, "ok": False, "error": "INVALID_REQUEST"}
-                snapshot = verify_zhidao_course(course_key)
-            return {"id": request_id, "ok": True, "data": {
-                "courses": [_course_payload(c) for c in snapshot["courses"]],
-                "incomplete": snapshot["incomplete"],
-                "fetched_at": snapshot["fetched_at"],
-            }}
-        except ValueError:
-            return {"id": request_id, "ok": False, "error": "INVALID_REQUEST"}
-        except RuntimeError as exc:
-            error = "COURSE_NOT_FOUND" if str(exc) == "COURSE_NOT_FOUND" else "ZHIDAO_PROGRESS_FAILED"
-            return {"id": request_id, "ok": False, "error": error}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "ZHIDAO_PROGRESS_FAILED"}
-    if operation == "zhidao.course.detail":
-        try:
-            data = read_zhidao_course_detail(request.get("course_key"))
-            return {"id": request_id, "ok": True, "data": data}
-        except ValueError:
-            return {"id": request_id, "ok": False, "error": "INVALID_REQUEST"}
-        except RuntimeError as exc:
-            error = "COURSE_NOT_FOUND" if str(exc) == "COURSE_NOT_FOUND" else "PLATFORM_NOT_READY"
-            return {"id": request_id, "ok": False, "error": error}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "PLATFORM_NOT_READY"}
-    if operation == "studyflow.consent.status":
-        try:
-            return {"id": request_id, "ok": True, "data": get_consent_status()}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "CONSENT_STORAGE_FAILED"}
-    if operation == "studyflow.consent.accept":
-        try:
-            return {"id": request_id, "ok": True, "data": accept_studyflow_consent()}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "CONSENT_STORAGE_FAILED"}
-    if operation == "zhidao.player.target":
-        try:
-            target = resolve_zhidao_course(request.get("course_key"))
-            return {"id": request_id, "ok": True, "data": target}
-        except ValueError:
-            return {"id": request_id, "ok": False, "error": "INVALID_REQUEST"}
-        except RuntimeError as exc:
-            error = "COURSE_NOT_FOUND" if str(exc) == "COURSE_NOT_FOUND" else "COURSE_ROUTE_UNAVAILABLE"
-            return {"id": request_id, "ok": False, "error": error}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "COURSE_ROUTE_UNAVAILABLE"}
-    if operation == "zhidao.zhs.knowledge.detail":
-        knowledge_id = request.get("knowledge_id")
-        course_key = request.get("course_key")
-        # Frontend knowledge IDs are decimal strings: 19-digit platform
-        # values must never round-trip through a JavaScript number.
-        if (not isinstance(knowledge_id, str) or not knowledge_id.isascii()
-                or not knowledge_id.isdecimal() or not 1 <= len(knowledge_id) <= 19
-                or knowledge_id[0] == "0"
-                or int(knowledge_id) > 2**63 - 1
-                or not isinstance(course_key, str) or len(course_key) != 64):
-            return {"id": request_id, "ok": False, "error": "INVALID_REQUEST"}
-        try:
-            return {"id": request_id, "ok": True,
-                    "data": read_zhs_knowledge_detail(course_key, int(knowledge_id))}
-        except ValueError:
-            return {"id": request_id, "ok": False, "error": "INVALID_REQUEST"}
-        except RuntimeError as exc:
-            error = ("KNOWLEDGE_NOT_FOUND" if str(exc) == "KNOWLEDGE_NOT_FOUND"
-                     else "ZHS_DETAIL_UNAVAILABLE")
-            return {"id": request_id, "ok": False, "error": error}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "ZHS_DETAIL_UNAVAILABLE"}
-    if operation.startswith("zhidao.mastery."):
-        from studyflow.platforms.zhidao import zhs_mastery_service as mastery
+            return _fail(request_id, "XUEXITONG_CREDENTIAL_STORAGE_FAILED")
 
-        course_key = request.get("course_key")
-        knowledge_id = request.get("knowledge_id")
-        kid = knowledge_id if isinstance(knowledge_id, str) else str(knowledge_id or "")
+    # The native shell sends this privately after checking its owned official
+    # WebView. It is deliberately absent from the JS-callable IPC allowlist.
+    if operation == "xuexitong.session.native.accept":
         try:
-            # The background worker uses the service directly. Prevent a
-            # concurrent manual write from overwriting its in-flight paper.
-            if operation in {
-                "zhidao.mastery.round.start", "zhidao.mastery.round.answer",
-                "zhidao.mastery.round.submit", "zhidao.mastery.round.discard",
-            }:
-                from studyflow.platforms.zhidao import zhs_mastery_auto as mastery_auto
-                active = mastery_auto.status(course_key)
-                if active.get("state") in {"starting", "running", "paused", "stopping"}:
-                    raise mastery.MasteryError("MASTERY_AUTO_RUNNING")
-            if operation == "zhidao.mastery.auto.start":
-                from studyflow.platforms.zhidao import zhs_mastery_auto as mastery_auto
-                data = mastery_auto.start(course_key, request.get("settings"))
-            elif operation == "zhidao.mastery.auto.status":
-                from studyflow.platforms.zhidao import zhs_mastery_auto as mastery_auto
-                data = mastery_auto.status(course_key)
-            elif operation == "zhidao.mastery.auto.control":
-                from studyflow.platforms.zhidao import zhs_mastery_auto as mastery_auto
-                data = mastery_auto.control(course_key, request.get("action"))
-            elif operation == "zhidao.mastery.catalog":
-                data = mastery.read_catalog(
-                    course_key,
-                    with_mastery=request.get("with_mastery") is not False,
-                    force_refresh=request.get("force_refresh") is True,
-                )
-            elif operation == "zhidao.mastery.round.active":
-                data = mastery.active_round(course_key, kid)
-            elif operation == "zhidao.mastery.round.start":
-                data = mastery.start_round(course_key, kid)
-            elif operation == "zhidao.mastery.round.answer":
-                data = mastery.save_answer(course_key, kid, request.get("question_id"), request.get("answer"))
-            elif operation == "zhidao.mastery.round.submit":
-                data = mastery.submit_round(course_key, kid)
-            elif operation == "zhidao.mastery.round.discard":
-                data = mastery.discard_round(course_key, kid)
-            elif operation == "zhidao.mastery.wrong":
-                data = mastery.read_wrong_questions(course_key, kid, request.get("exam_test_id"))
+            return _ok(request_id, xuexitong_login.accept_native_session(request.get("cookies"), view=request.get("view")))
+        except xuexitong_login.browser_login.LoginError as error:
+            return _fail(request_id, error.code)
+        except Exception:
+            return _fail(request_id, "XUEXITONG_CREDENTIAL_STORAGE_FAILED")
+
+    if operation == "xuexitong.session.login":
+        try:
+            return _ok(request_id, xuexitong_login.sign_in(
+                request.get("phone"),
+                request.get("password"),
+                remember=request.get("remember") is True,
+                force=request.get("force") is True,
+            ))
+        except xuexitong_login.browser_login.LoginError as error:
+            return _fail(request_id, error.code)
+        except browser_cdp.CDPError as error:
+            return _fail(request_id, error.code)
+        except ValueError:
+            return _fail(request_id, "INVALID_XUEXITONG_LOGIN")
+        except Exception:
+            return _fail(request_id, "XUEXITONG_LOGIN_FAILED")
+
+    if operation == "xuexitong.session.login.saved":
+        try:
+            return _ok(request_id, xuexitong_login.sign_in_saved())
+        except xuexitong_login.browser_login.LoginError as error:
+            return _fail(request_id, error.code)
+        except browser_cdp.CDPError as error:
+            return _fail(request_id, error.code)
+        except Exception:
+            return _fail(request_id, "XUEXITONG_LOGIN_FAILED")
+
+    if operation == "xuexitong.session.account":
+        try:
+            return _ok(request_id, xuexitong_login.account_payload())
+        except Exception:
+            return _fail(request_id, "XUEXITONG_CREDENTIAL_STORAGE_FAILED")
+
+    if operation == "xuexitong.session.profile":
+        try:
+            return _ok(request_id, xuexitong_login.profile_payload(
+                refresh=request.get("refresh") is True,
+            ))
+        except xuexitong_login.browser_login.LoginError as error:
+            return _fail(request_id, error.code)
+        except browser_cdp.CDPError as error:
+            return _fail(request_id, error.code)
+        except Exception:
+            return _fail(request_id, "XUEXITONG_CREDENTIAL_STORAGE_FAILED")
+
+    if operation == "xuexitong.session.qr.start":
+        try:
+            return _ok(request_id, xuexitong_login.qr_start())
+        except browser_cdp.CDPError as error:
+            return _fail(request_id, error.code)
+        except Exception:
+            return _fail(request_id, "XUEXITONG_QR_UNAVAILABLE")
+
+    if operation in ("xuexitong.session.qr.poll", "xuexitong.session.qr.cancel"):
+        attempt_id = request.get("attempt_id")
+        if not xuexitong_login.valid_attempt_id(attempt_id):
+            return _fail(request_id, "INVALID_REQUEST")
+        try:
+            if operation.endswith(".cancel"):
+                return _ok(request_id, xuexitong_login.qr_cancel(attempt_id))
+            return _ok(request_id, xuexitong_login.qr_poll(attempt_id))
+        except xuexitong_login.browser_login.LoginError as error:
+            return _fail(request_id, error.code)
+        except browser_cdp.CDPError as error:
+            return _fail(request_id, error.code)
+        except Exception:
+            return _fail(request_id, "XUEXITONG_QR_UNAVAILABLE")
+
+    # Private worker shutdown operation, not accepted from the desktop UI.
+    if operation == "xuexitong.session.qr.shutdown":
+        xuexitong_login.cancel_pending_qr()
+        _shutdown()
+        browser_launcher.close_temporary()
+        return _ok(request_id, {"closed": True})
+
+    if operation == "xuexitong.quiz.answer":
+        return _quiz_answer_operation(request, request_id)
+
+    heartbeat = xuexitong_heartbeat_bridge.dispatch(operation, request)
+    if heartbeat is not None:
+        if heartbeat.get("ok") is True:
+            return _ok(request_id, heartbeat)
+        return _fail(request_id, str(heartbeat.get("error") or "XUEXITONG_INTERNAL_ERROR"))
+
+    if operation.startswith("xuexitong.browser."):
+        return _browser_operation(operation, request, request_id)
+    if operation.startswith("xuexitong.automation."):
+        return _automation_operation(operation, request, request_id)
+    if operation in ("xuexitong.ai.settings.get", "xuexitong.ai.settings.save",
+                     "xuexitong.ai.models.list", "xuexitong.ai.test"):
+        return _ai_settings_operation(operation, request, request_id)
+
+    return _fail(request_id, "UNKNOWN_OPERATION")
+
+
+def _quiz_answer_operation(request: dict[str, Any], request_id: Any) -> dict[str, Any]:
+    """One-shot answer of the open page; never a run, never navigation."""
+    mode = request.get("mode", quiz_action.MODE_ASSIST)
+    if mode not in quiz_action.MODES:
+        return _fail(request_id, "INVALID_REQUEST")
+    try:
+        # The button reads the paper first; only a page it cannot read is handed to the
+        # vision agent, so the cheap exact path always gets the first try.
+        return _ok(request_id, quiz_action.answer_or_operate(mode=mode))
+    except quiz_action.QuizActionError as error:
+        return _fail(request_id, error.code)
+    except xuexitong_ai.AIError as error:
+        return _fail(request_id, str(error))
+    except browser_cdp.CDPError as error:
+        return _fail(request_id, error.code)
+    except Exception:
+        return _fail(request_id, "XUEXITONG_QUIZ_UNAVAILABLE")
+
+
+def _browser_operation(operation: str, request: dict[str, Any], request_id: Any) -> dict[str, Any]:
+    try:
+        if operation == "xuexitong.browser.status":
+            return _ok(request_id, _browser_payload())
+        if operation == "xuexitong.browser.launch":
+            url = request.get("url")
+            if url is not None:
+                invalid = _safe_host(url)
+                if invalid:
+                    return _fail(request_id, invalid)
+                target = url
             else:
-                return {"id": request_id, "ok": False, "error": "UNKNOWN_OPERATION"}
-            return {"id": request_id, "ok": True, "data": data}
-        except mastery.MasteryError as error:
-            return {"id": request_id, "ok": False, "error": error.code}
-        except ValueError:
-            return {"id": request_id, "ok": False, "error": "INVALID_REQUEST"}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "ZHS_MASTERY_UNAVAILABLE"}
-    if operation == "zhidao.zhs.settings.get":
-        try:
-            return {"id": request_id, "ok": True, "data": read_zhs_settings(request.get("course_key"))}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "ZHS_SETTINGS_UNAVAILABLE"}
-    if operation == "zhidao.zhs.settings.save":
-        try:
-            return {"id": request_id, "ok": True, "data": save_zhs_settings(request.get("settings"), request.get("course_key"))}
-        except ValueError:
-            return {"id": request_id, "ok": False, "error": "INVALID_ZHS_SETTINGS"}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "ZHS_SETTINGS_UNAVAILABLE"}
-    if operation == "zhidao.player.settings.get":
-        try:
-            return {"id": request_id, "ok": True, "data": get_zhidao_player_settings()}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "PLAYER_SETTINGS_UNAVAILABLE"}
-    if operation == "zhidao.player.settings.save":
-        try:
-            return {"id": request_id, "ok": True, "data": save_zhidao_player_settings(request.get("settings"))}
-        except ValueError:
-            return {"id": request_id, "ok": False, "error": "INVALID_PLAYER_SETTINGS"}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "PLAYER_SETTINGS_UNAVAILABLE"}
-    if operation == "zhidao.diagnose":
-        try:
-            return {"id": request_id, "ok": True, "data": diagnose_zhidao_server()}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "ZHIDAO_DIAGNOSE_FAILED"}
-    if operation == "zhidao.session.clear":
-        try:
-            qr_runtime.cancel()
-            return {"id": request_id, "ok": True, "data": clear_zhidao_session()}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "ZHIDAO_DATA_CLEAR_FAILED"}
-    if operation == "zhidao.cache.clear":
-        try:
-            return {"id": request_id, "ok": True, "data": clear_zhidao_course_cache()}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "ZHIDAO_DATA_CLEAR_FAILED"}
-    if operation == "zhidao.document.read":
-        try:
-            return {"id": request_id, "ok": True, "data": read_zhidao_document(request.get("document_id"))}
-        except ValueError:
-            return {"id": request_id, "ok": False, "error": "INVALID_DOCUMENT"}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "DOCUMENT_UNAVAILABLE"}
-    if operation == "yuketang.course.detail":
-        course_id = request.get("course_id")
-        offset, limit = request.get("offset", 0), request.get("limit", 8)
-        if (not isinstance(course_id, str) or not course_id.isascii()
-                or not course_id.isdecimal() or not 1 <= len(course_id) <= 24
-                or type(offset) is not int or not 0 <= offset <= 5000
-                or type(limit) is not int or not 1 <= limit <= 12):
-            return {"id": request_id, "ok": False, "error": "INVALID_REQUEST"}
-        try:
-            data = ADAPTERS["yuketang"].course_progress(course_id, offset=offset, limit=limit)
-            return {"id": request_id, "ok": True, "data": data}
-        except LookupError:
-            return {"id": request_id, "ok": False, "error": "COURSE_NOT_FOUND"}
-        except ValueError:
-            return {"id": request_id, "ok": False, "error": "INVALID_REQUEST"}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "PLATFORM_NOT_READY"}
-    if operation == "videos.list":
-        if request.get("platform") != "yuketang":
-            return {"id": request_id, "ok": False, "error": "UNKNOWN_PLATFORM"}
-        course_id = request.get("course_id")
-        if course_id is not None and (
-            not isinstance(course_id, str) or not course_id.isdecimal()
-            or not 1 <= len(course_id) <= 24
-        ):
-            return {"id": request_id, "ok": False, "error": "INVALID_REQUEST"}
-        try:
-            adapter = ADAPTERS["yuketang"]
-            videos = adapter.list_videos(course_id=course_id) if course_id is not None else adapter.list_videos()
-            return {"id": request_id, "ok": True, "data": videos}
-        except LookupError:
-            return {"id": request_id, "ok": False, "error": "COURSE_NOT_FOUND"}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "PLATFORM_NOT_READY"}
-    if operation == "yuketang.settings.get":
-        try:
-            return {"id": request_id, "ok": True, "data": get_original_ykt_settings()}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "YUKETANG_SETTINGS_UNAVAILABLE"}
-    if operation == "yuketang.settings.save":
-        try:
-            data = save_original_ykt_settings(request.get("settings"))
-            return {"id": request_id, "ok": True, "data": data}
-        except ValueError:
-            return {"id": request_id, "ok": False, "error": "INVALID_YUKETANG_SETTINGS"}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "YUKETANG_SETTINGS_UNAVAILABLE"}
-    if operation == "yuketang.progress":
+                target = automation_engine.START_URL
+            return _ok(request_id, _browser_payload(browser_launcher.launch(target)))
+        if operation == "xuexitong.browser.open":
+            url = request.get("url")
+            invalid = _safe_host(url)
+            if invalid:
+                return _fail(request_id, invalid)
+            result = browser_launcher.open_url(url)
+            return _ok(request_id, {"opened": bool(result.get("opened"))})
+        if operation == "xuexitong.browser.close":
+            browser_launcher.close()
+            return _ok(request_id, {"closed": True})
+        if operation == "xuexitong.browser.login_check":
+            return _ok(request_id, {"logged_in": browser_launcher.login_state()})
+    except browser_cdp.CDPError as exc:
+        return _fail(request_id, getattr(exc, "code", "BROWSER_UNAVAILABLE"))
+    except Exception:
+        return _fail(request_id, "BROWSER_UNAVAILABLE")
+    return _fail(request_id, "UNKNOWN_OPERATION")
+
+
+def _automation_operation(operation: str, request: dict[str, Any],
+                          request_id: Any) -> dict[str, Any]:
+    try:
+        engine = _engine()
+    except Exception:
+        return _fail(request_id, automation_engine.ERROR_AUTOMATION_FAILED)
+    if operation == "xuexitong.automation.start":
+        started = _automation_start(engine, request)
+        if "error" in started:
+            return _fail(request_id, started["error"])
+        return _ok(request_id, started["data"])
+    if operation == "xuexitong.automation.status":
+        return _ok(request_id, engine.status())
+    if operation in ("xuexitong.automation.pause", "xuexitong.automation.resume",
+                     "xuexitong.automation.stop"):
         run_id = request.get("run_id")
-        if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
-            return {"id": request_id, "ok": False, "error": "INVALID_REQUEST"}
-        # Local, read-only snapshot of this run\u2019s existing original log.
-        # Never return log lines, credentials, video IDs or raw server data.
+        if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id) or "graceful" in request:
+            return _fail(request_id, "XUEXITONG_RUN_ID_REQUIRED")
         try:
-            progress = read_session_progress(run_id)
-        except (OSError, ValueError):
-            return {"id": request_id, "ok": False, "error": "PLATFORM_NOT_READY"}
-        return {"id": request_id, "ok": True, "data": progress}
-    if operation == "yuketang.session.marker":
-        try:
-            marker = credentials.recovery_marker(credentials.load())
-            if marker is None:
-                return {"id": request_id, "ok": False, "error": "PLATFORM_NOT_READY"}
-            return {"id": request_id, "ok": True, "data": {"marker": marker}}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "CREDENTIAL_STORAGE_FAILED"}
-    if operation == "yuketang.scope.get":
-        try:
-            return {"id": request_id, "ok": True, "data": credentials.scope_metadata(credentials.load())}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "CREDENTIAL_STORAGE_FAILED"}
-    if operation == "yuketang.scope.save":
-        try:
-            return {"id": request_id, "ok": True, "data": credentials.save_scope(request.get("scope"))}
-        except LookupError:
-            return {"id": request_id, "ok": False, "error": "PLATFORM_NOT_READY"}
-        except ValueError:
-            return {"id": request_id, "ok": False, "error": "INVALID_REQUEST"}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "CREDENTIAL_STORAGE_FAILED"}
-    if operation == "yuketang.configure":
-        try:
-            credentials.save(request.get("configuration"))
-            return {"id": request_id, "ok": True, "data": {"saved": True}}
-        except ValueError:
-            # Malformed classroom/session inputs are not credential-store failures.
-            return {"id": request_id, "ok": False, "error": "INVALID_YUKETANG_CONFIGURATION"}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "CREDENTIAL_STORAGE_FAILED"}
-    if operation == "yuketang.clear":
-        try:
-            credentials.clear()
-            return {"id": request_id, "ok": True, "data": {"cleared": True}}
-        except Exception:
-            return {"id": request_id, "ok": False, "error": "CREDENTIAL_STORAGE_FAILED"}
-    return {"id": request_id, "ok": False, "error": "UNKNOWN_OPERATION"}
+            if operation.endswith("pause"):
+                state = engine.pause(run_id)
+            elif operation.endswith("resume"):
+                state = engine.resume(run_id)
+            else:
+                state = engine.stop(run_id)
+        except automation_engine.EngineError as exc:
+            return _fail(request_id, exc.code)
+        return _ok(request_id, {"state": state})
+    if operation == "xuexitong.automation.logs":
+        limit = request.get("limit", 30)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            return _fail(request_id, "INVALID_REQUEST")
+        return _ok(request_id, engine.logs(limit))
+    return _fail(request_id, "UNKNOWN_OPERATION")
+
+
+def _ai_payload(settings: Any) -> dict[str, Any]:
+    """Contract payload; the UI reads has_key, the client reports has_api_key."""
+    payload = dict(settings.as_payload())
+    payload["has_key"] = bool(payload.get("has_api_key"))
+    return payload
+
+
+def _ai_settings_operation(operation: str, request: dict[str, Any],
+                           request_id: Any) -> dict[str, Any]:
+    try:
+        if operation == "xuexitong.ai.settings.get":
+            return _ok(request_id, _ai_payload(xuexitong_ai.load_settings()))
+        if operation == "xuexitong.ai.models.list":
+            provider = request.get("provider")
+            if not isinstance(provider, dict):
+                return _fail(request_id, "INVALID_REQUEST")
+            return _ok(request_id, {"models": xuexitong_ai.discover_models(provider)})
+        if operation == "xuexitong.ai.test":
+            provider = request.get("provider")
+            if not isinstance(provider, dict):
+                return _fail(request_id, "INVALID_REQUEST")
+            return _ok(request_id, xuexitong_ai.test_connection(provider))
+        settings = request.get("settings")
+        if not isinstance(settings, dict):
+            return _fail(request_id, "INVALID_REQUEST")
+        return _ok(request_id, _ai_payload(xuexitong_ai.save_settings(settings)))
+    except (ValueError, TypeError):
+        return _fail(request_id, "INVALID_XUEXITONG_AI_SETTINGS")
+    except xuexitong_ai.AIError as exc:
+        return _fail(request_id, exc.code)
+    except Exception:
+        return _fail(request_id, "XUEXITONG_AI_UNAVAILABLE")
 
 
 def main(protocol_output=None) -> int:

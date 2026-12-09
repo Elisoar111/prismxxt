@@ -13,10 +13,8 @@ test("global settings is one floating workspace, not a route",()=>{
  assert.match(app,/globalSettingsTab==="general"/);
  assert.match(app,/globalSettingsTab==="updates"/);
  assert.match(app,/globalSettingsTab==="about"/);
- assert.match(app,/globalSettingsTab==="developer"/);
- assert.match(source("ui/GlobalSettingsModal.tsx"),/label:"开发者网站"/);
  assert.match(app,/<UpdatePanel desktop=\{desktop&&consentAccepted\}/);
- assert.match(app,/<AboutOpenSourcePanel desktop=\{desktop\} onOpenDeveloper=/);
+ assert.match(app,/<AboutOpenSourcePanel desktop=\{desktop\}\/>/);
  assert.doesNotMatch(app,/view="about"/);
 });
 test("floating global settings portal retains focus, keyboard and resize semantics",()=>{
@@ -35,7 +33,7 @@ test("floating global settings portal retains focus, keyboard and resize semanti
 });
 test("About and Open Source is product-scoped; legal documents read inline through native app",()=>{
  const about=source("ui/AboutOpenSourcePanel.tsx");
- const account=source("components/ZhidaoAccountTools.tsx");
+
  const css=source("ui/aboutOpenSource.css");
  assert.match(about,/getVersion\(/);
  assert.match(about,/studyflow_read_document/);
@@ -47,7 +45,7 @@ test("About and Open Source is product-scoped; legal documents read inline throu
  assert.match(about,/querySelector<HTMLButtonElement>/);
  assert.match(about,/event.key==="Escape"/);
  assert.doesNotMatch(about,/sf-document-overlay/);
- assert.doesNotMatch(account,/view==="about"|sf-document-overlay|documentBusy/);
+
  assert.match(css,/@media\(max-width:460px\)/);
  assert.match(css,/focus-visible/);
 });

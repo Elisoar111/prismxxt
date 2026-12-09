@@ -1,0 +1,23 @@
+.sf-wallpaper-picker{
+  display:grid;grid-template-columns:minmax(120px,176px) minmax(0,1fr);
+  gap:11px 13px;align-items:start;width:100%;max-width:560px;min-width:0;
+}
+.sf-wallpaper-preview{
+  width:100%;aspect-ratio:16/9;border:1px solid var(--line);border-radius:12px;
+  background:
+    linear-gradient(112deg,transparent 20%,rgba(112,196,220,.18) 37%,rgba(146,190,255,.10) 50%,transparent 64%),
+    radial-gradient(120% 88% at 88% -16%,rgba(52,112,168,.55),transparent 62%),
+    radial-gradient(92% 78% at -12% 108%,rgba(30,124,118,.40),transparent 64%),
+    radial-gradient(76% 62% at 108% 72%,rgba(128,106,214,.24),transparent 72%),
+    linear-gradient(152deg,#0a1018,#070c12 50%,#05090e);
+  background-size:cover;background-position:center;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.16);
+}
+.sf-wallpaper-preview.has-image{background-size:cover;background-position:center}
+.sf-wallpaper-body{display:grid;gap:8px;min-width:0}
+.sf-wallpaper-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.sf-wallpaper-actions .secondary{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:7px 10px}
+.sf-wallpaper-note{margin:0;color:var(--muted);font-size:10px;line-height:1.55;overflow-wrap:anywhere}
+@media(max-width:620px){
+  .sf-wallpaper-picker{grid-template-columns:minmax(0,1fr)}
+}

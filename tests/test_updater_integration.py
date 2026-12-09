@@ -35,20 +35,20 @@ def test_release_filters_prereleases_and_drafts():
     releases = [
         {"tag_name": "v9.0.0", "draft": True},
         {"tag_name": "v2.0.0-beta.1", "prerelease": True},
-        {"tag_name": "v1.2.0", "prerelease": False, "draft": False, "assets": [], "html_url": "https://github.com/07xh/StudyFlow/releases/tag/v1.2.0"},
+        {"tag_name": "v1.2.0", "prerelease": False, "draft": False, "assets": [], "html_url": "https://github.com/Elisoar111/prismxxt/releases/tag/v1.2.0"},
     ]
-    with patch.object(updater, "urlopen", return_value=FakeResponse(json.dumps(releases).encode(), "https://api.github.com/repos/07xh/StudyFlow/releases")):
+    with patch.object(updater, "urlopen", return_value=FakeResponse(json.dumps(releases).encode(), "https://api.github.com/repos/Elisoar111/prismxxt/releases")):
         info = updater.release_info("1.0.0", channel="beta")
     assert info and info["version"] == "v2.0.0-beta.1"
 
     stable = {"tag_name": "v1.2.0", "draft": False, "prerelease": False}
-    with patch.object(updater, "urlopen", return_value=FakeResponse(json.dumps(stable).encode(), "https://api.github.com/repos/07xh/StudyFlow/releases/latest")):
+    with patch.object(updater, "urlopen", return_value=FakeResponse(json.dumps(stable).encode(), "https://api.github.com/repos/Elisoar111/prismxxt/releases/latest")):
         assert updater.release_info("v1.2.0", channel="stable") is None
 
 
 def test_download_validates_digest_without_execution(tmp_path: Path):
     data = b"StudyFlow test payload only, not an installer"
-    url = "https://github.com/07xh/StudyFlow/releases/download/v1.0.0/studyflow.exe"
+    url = "https://github.com/Elisoar111/prismxxt/releases/download/v1.0.0/prismxxt.exe"
     redirect = "https://release-assets.githubusercontent.com/objects/expected"
     target = tmp_path / "verified.exe"
     with patch.object(updater, "urlopen", return_value=FakeResponse(data, redirect)):
@@ -57,7 +57,7 @@ def test_download_validates_digest_without_execution(tmp_path: Path):
 
 
 def test_download_rejects_wrong_checksum_without_writing_target(tmp_path: Path):
-    url = "https://github.com/07xh/StudyFlow/releases/download/v1.0.0/studyflow.exe"
+    url = "https://github.com/Elisoar111/prismxxt/releases/download/v1.0.0/prismxxt.exe"
     target = tmp_path / "verified.exe"
     with patch.object(updater, "urlopen", return_value=FakeResponse(b"unexpected", "https://release-assets.githubusercontent.com/asset")):
         with pytest.raises(ValueError, match="checksum"):
@@ -66,7 +66,7 @@ def test_download_rejects_wrong_checksum_without_writing_target(tmp_path: Path):
 
 
 def test_download_rejects_external_redirect(tmp_path: Path):
-    url = "https://github.com/07xh/StudyFlow/releases/download/v1.0.0/studyflow.exe"
+    url = "https://github.com/Elisoar111/prismxxt/releases/download/v1.0.0/prismxxt.exe"
     target = tmp_path / "verified.exe"
     with patch.object(updater, "urlopen", return_value=FakeResponse(b"anything", "https://example.com/evil.exe")):
         with pytest.raises(ValueError, match="redirect"):
@@ -75,7 +75,7 @@ def test_download_rejects_external_redirect(tmp_path: Path):
 
 
 def test_checksum_failure_has_safe_code_and_never_installs(tmp_path: Path):
-    url = "https://github.com/07xh/StudyFlow/releases/download/v1.0.0/studyflow.exe"
+    url = "https://github.com/Elisoar111/prismxxt/releases/download/v1.0.0/prismxxt.exe"
     target = tmp_path / "verified.exe"
     with patch.object(updater, "urlopen",
                       return_value=FakeResponse(b"unexpected", "https://release-assets.githubusercontent.com/asset")):
@@ -126,12 +126,12 @@ def test_release_http_error_does_not_mislabel_all_403s_as_rate_limit(status, hea
     ({"X-RateLimit-Remaining": "0"}, "UPDATE_RATE_LIMITED"),
 ])
 def test_download_403_has_specific_error(headers, expected, tmp_path):
-    failure = HTTPError("https://github.com/07xh/StudyFlow/releases/download/v0.2.0/app.exe",
+    failure = HTTPError("https://github.com/Elisoar111/prismxxt/releases/download/v0.2.0/app.exe",
                         403, "test", headers, None)
     with patch.object(updater, "urlopen", side_effect=failure):
         with pytest.raises(updater.UpdateError) as caught:
             updater.verified_download(
-                "https://github.com/07xh/StudyFlow/releases/download/v0.2.0/app.exe",
+                "https://github.com/Elisoar111/prismxxt/releases/download/v0.2.0/app.exe",
                 "a" * 64, tmp_path / "untrusted.exe")
     assert caught.value.code == expected
     assert not list(tmp_path.iterdir())

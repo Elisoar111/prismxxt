@@ -26,7 +26,7 @@ function ReleaseCard({entry}:{entry:ReleaseChangelogEntry}){
   const date=when&&!Number.isNaN(when.valueOf())?when.toLocaleDateString("zh-CN"):"";
   return <article className="sf-release-entry">
     <header>
-      <div><strong>{entry.title||"学序 "+entry.version}</strong><span>{entry.version}</span></div>
+      <div><strong>{entry.title||"prismxxt "+entry.version}</strong><span>{entry.version}</span></div>
       {date&&<time dateTime={entry.published_at}>{date}</time>}
     </header>
     <TextNotes notes={entry.notes}/>
@@ -42,12 +42,12 @@ export function ReleaseNotesDialog({state,dark,onClose,onOpenUpdates,onRetry}:{
   const available=scope==="available";
   const startup=scope==="startup";
   return <SettingsDialog open={state!==null} dark={dark} compact
-    kicker={available?"新版本 / 发布提醒":startup?"新版本 / 安装完成":"关于学序 / 版本记录"}
-    title={available?"发现新版本":startup?"学序已更新":"历史更新日志"} onClose={onClose}>
+    kicker={available?"新版本 / 发布提醒":startup?"新版本 / 安装完成":"关于prismxxt / 版本记录"}
+    title={available?"发现新版本":startup?"prismxxt 已更新":"历史更新日志"} onClose={onClose}>
     {state&&<div className="sf-release-notes">
       <div className="sf-release-summary">
         <span className="sf-release-icon">{scope==="history"?<History size={22}/>:<Sparkles size={22}/>}</span>
-        <div><strong>{available?"学序有新版本可用":startup?"欢迎使用新版本":"学序版本记录"}</strong>
+        <div><strong>{available?"prismxxt 有新版本可用":startup?"欢迎使用新版本":"prismxxt 版本记录"}</strong>
           <p>{available
             ?`当前版本：${state.installedVersion||"未知"} · 最新版本：${state.version}。以下是 GitHub Release 发布说明。`
             :startup?`当前安装版本：${state.version}。以下为本次更新内容。`
@@ -56,7 +56,7 @@ export function ReleaseNotesDialog({state,dark,onClose,onOpenUpdates,onRetry}:{
       </div>
       <div className="sf-release-entries" aria-live="polite">
         {state.loading?<p className="sf-release-feedback">正在读取更新日志…</p>:
-          state.error?<p className="sf-release-feedback" role="status">暂时无法获取 GitHub 更新日志，且没有匹配的内置说明。可以重试或打开官方发布页；不影响使用学序。</p>:
+          state.error?<p className="sf-release-feedback" role="status">暂时无法获取 GitHub 更新日志，且没有匹配的内置说明。可以重试或打开官方发布页；不影响使用prismxxt。</p>:
           state.entries.length===0?<p className="sf-release-feedback" role="status">当前版本尚无可匹配的已发布更新说明，暂不显示未经确认的改动。</p>:
           <>
             {state.source==="bundled"&&<p className="sf-release-feedback">当前网络无法读取 GitHub，以下是此安装包内置的候选版更新说明，可能与线上记录不同。</p>}

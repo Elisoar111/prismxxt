@@ -33,7 +33,7 @@ class Response:
         return self.data.read(size)
 
 
-GITHUB = "https://github.com/07xh/StudyFlow/releases/download/v0.2.0/StudyFlow_0.2.0_x64-setup.exe"
+GITHUB = "https://github.com/Elisoar111/prismxxt/releases/download/v0.2.0/prismxxt_0.2.0_x64-setup.exe"
 P1 = "https://gh-proxy.org/" + GITHUB
 P2 = "https://ghfast.top/" + GITHUB
 
@@ -81,7 +81,7 @@ def test_proxy_rotation_and_official_fallback_share_github_digest(monkeypatch, t
     digest = hashlib.sha256(payload).hexdigest()
     monkeypatch.setattr(updater, "release_info", lambda *args, **kwargs: {
         "version": "v0.2.0", "assets": [{
-            "name": "StudyFlow_0.2.0_x64-setup.exe", "browser_download_url": GITHUB,
+            "name": "prismxxt_0.2.0_x64-setup.exe", "browser_download_url": GITHUB,
             "digest": "sha256:" + digest,
         }]})
     seen = []

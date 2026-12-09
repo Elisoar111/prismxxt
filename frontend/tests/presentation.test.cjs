@@ -52,20 +52,14 @@ test("verified progress requires evidence and verification timestamp", () => {
 test("bridge validates actual platform status and does not synthesize courses", async () => {
   const transport = {request: async req => ({
     id: req.id, ok: true, data: [
-      {platform: "zhidao", connected: true, message: "服务器已确认"},
-      {platform: "yuketang", connected: false, message: "未接入"},
-      {platform: "xuexitong", connected: false, message: "未导入会话"},
-      {platform: "ucampus", connected: false, message: "尚未核验真实课程接口"}
+      {platform: "xuexitong", connected: true, message: "服务器已确认"}
     ]
   })};
   const status = await fetchPlatformStatuses(transport);
+  assert.equal(status.length, 1);
+  assert.equal(status[0].platform, "xuexitong");
   assert.equal(status[0].status, "connected");
   assert.equal(status[0].courses.length, 0);
-  assert.equal(status[1].status, "not_connected");
-  assert.equal(status[2].platform, "xuexitong");
-  assert.equal(status[2].status, "not_connected");
-  assert.equal(status[3].platform, "ucampus");
-  assert.equal(status[3].status, "not_connected");
 });
 
 test("course bridge preserves exact source fields but rejects progress without provenance", async () => {
@@ -107,41 +101,7 @@ test("updater explains fixed backend codes without leaking raw errors", () => {
   assert.doesNotMatch(friendlyUpdateError(new Error("Cookie=SECRET_TOKEN")), /SECRET_TOKEN/);
 });
 
-test("Rain Classroom video completion comes only from complete server-verified scans", () => {
-  const {courseMetric,platformProgressOverview}=loadTypescript("src/presentation.ts");
-  const course={platform:"yuketang",course_id:"room-1",title:"真实课堂",progress_percent:null};
-  const partial={total:10,verified:8,completed:5,complete:true,scanning:false,checkedAt:1000};
-  const awaiting=courseMetric(course,partial);
-  assert.equal(awaiting.percent,null,"unknown videos must not become zero or completed");
-  assert.match(awaiting.detail,/已核验 8\/10/);
-  assert.equal(platformProgressOverview([course],{"room-1":partial}).percent,null);
 
-  const complete={...partial,verified:10,completed:6};
-  assert.equal(courseMetric(course,complete).percent,60);
-  assert.match(courseMetric(course,complete).label,/视频/);
-  assert.equal(platformProgressOverview([course],{"room-1":complete}).percent,60);
-  assert.equal(presentCourse({...course,stale:true},complete).percent,null);
-  assert.equal(courseMetric(course,{...complete,total:0,verified:0,completed:0}).percent,null);
-});
-
-test("platform overview weights verified Rain Classroom videos and does not claim official overall progress",()=>{
-  const {platformProgressOverview}=loadTypescript("src/presentation.ts");
-  const courses=[
-    {platform:"yuketang",course_id:"one",title:"一",progress_percent:null},
-    {platform:"yuketang",course_id:"two",title:"二",progress_percent:null}
-  ];
-  const first={total:2,verified:2,completed:1,complete:true,scanning:false,checkedAt:1000};
-  const second={total:8,verified:8,completed:6,complete:true,scanning:false,checkedAt:2000};
-  const full=platformProgressOverview(courses,{one:first,two:second});
-  assert.equal(full.percent,70,"7 confirmed completed videos out of 10, not the mean of course percentages");
-  assert.equal(full.verifiedCount,2);
-  assert.match(full.detail,/非官方总进度/);
-  const incomplete=platformProgressOverview(courses,{one:first,two:{...second,verified:7}});
-  assert.equal(incomplete.percent,null);
-  assert.equal(incomplete.verifiedCount,1);
-  assert.match(incomplete.detail,/总体进度待核验/);
-  assert.equal(platformProgressOverview([]).percent,null);
-});
 
 test("verified Zhidao courses retain labeled evidence and show a reference mean only when complete",()=>{
   const {platformProgressOverview}=loadTypescript("src/presentation.ts");

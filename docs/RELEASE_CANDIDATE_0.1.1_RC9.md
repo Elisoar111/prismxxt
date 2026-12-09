@@ -1,4 +1,4 @@
-# 学序 StudyFlow 0.1.1-rc.9
+# prismxxt StudyFlow 0.1.1-rc.9
 
 此版本为 Windows 预发布候选版，整合课程播放工作台、平台设置分层、雨课堂只读章节列表及知到原版登录诊断。
 

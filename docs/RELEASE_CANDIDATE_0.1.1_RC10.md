@@ -1,4 +1,4 @@
-# 学序 StudyFlow 0.1.1-rc.10
+# prismxxt StudyFlow 0.1.1-rc.10
 
 本候选版本修复 Windows「版本与更新」错误提示过于笼统的问题，保持既有知到、雨课堂执行和课程管理实现不变。
 

@@ -1,6 +1,6 @@
 # 学习通本地心跳模块（M3）— 独立客户端进度包
 
-目标：在学序 Windows EXE 的 Python Sidecar 内，**本地生成并发送**学习进度心跳包，
+目标：在prismxxt Windows EXE 的 Python Sidecar 内，**本地生成并发送**学习进度心跳包，
 用于申报观看时长与完成状态。不走云端托管、不依赖官方网页播放器或浏览器扩展。
 
 交付基线：`07xh/StudyFlow` 分支 `feat/xuexitong-unified-platform-20261116`
@@ -94,7 +94,7 @@ enc  = md5(raw.encode()).hexdigest()
 | 参数 | 主值（范围） | 依据 |
 | --- | --- | --- |
 | `speed` | `1.0`（`1.0–2.0`） | 上游 `config_template.ini` `speed = 1`，`main.py` `min(2.0, max(1.0, ...))` |
-| `max_workers` / `jobs` | `4`（`1–16`） | 上游 `jobs = 4`，章间并发 |
+| `max_workers` / `jobs` | `4`（`1–8`） | 本机 UI 上限为 8；视频/音频专用执行器，章间并发 |
 | 心跳间隔（视频秒） | `60`（`30–90`） | 上游 `wait_time = int(random.uniform(30, 90))` |
 | `tick_seconds` | `1.0`（`>0`） | 上游 `gc.THRESHOLD = 1` |
 | 上报限流 | `2.0s`（+ `0–2.0s` 抖动） | 上游 `video_log_limiter = RateLimiter(2)`，`random_max=2` |

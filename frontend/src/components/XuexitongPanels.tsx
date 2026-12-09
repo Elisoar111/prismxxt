@@ -1,62 +1,242 @@
-import {useEffect,useRef,useState} from "react";
+import {Fragment,useCallback,useEffect,useId,useLayoutEffect,useRef,useState} from "react";
 import type {Course} from "../types";
-import {friendlyBridgeError,request,type XuexitongSettings,type XuexitongTaskItem} from "../bridge";
 import {
-  chapterOverview,filterXuexitongChapters,filterXuexitongTasks,
+  friendlyBridgeError,request,xuexitongOfficialLoginOpen,xuexitongOfficialLoginPoll,xuexitongOfficialLoginCancel,
+  xuexitongSessionAccount,type XuexitongSessionAccount,type XuexitongSettings,type XuexitongTaskItem
+} from "../bridge";
+import {
+  TASK_KIND_LABELS,chapterOverview,filterXuexitongChapters,filterXuexitongTasks,
   type XuexitongChapter,type ChapterFilter,type TaskFilter,type CompletionFilter
 } from "../xuexitongCatalog";
+import {
+  CheckCircle2,ChevronRight,Circle,CircleDashed,Lock,RefreshCw,ScanSearch
+} from "lucide-react";
+import {isXuexitongPendingScan,type XuexitongPendingScan} from "../xuexitongPending";
 import "./XuexitongPanels.css";
 
 type Chapter = XuexitongChapter;
+type PendingTask={id:string;type:string;title:string;chapter_title?:string};
+type PendingResult=XuexitongPendingScan&{tasks:PendingTask[]};
 const initialSettings:XuexitongSettings={
   playback_speed:1,concurrency:2,skip_completed:true,verify_after_run:true
 };
-const taskLabels:Record<string,string>={
-  video:"视频",audio:"音频",document:"文档",workid:"章节测验",
-  read:"阅读",live:"直播",flash:"交互课件"
-};
+const taskLabels:Record<string,string>=TASK_KIND_LABELS;
 
-export function XuexitongLoginPanel({desktop,onConnected}:{
-  desktop:boolean;onConnected:()=>void;
+type OfficialLoginView=
+  | {phase:"idle"|"opening"|"pending"|"closed"}
+  | {phase:"confirmed";uid?:string}
+  | {phase:"error";message:string};
+type OfficialLoginRun={attemptId?:string;timer?:number};
+const OFFICIAL_LOGIN_POLL_MS=2000;
+const discardOfficialAttempt=(attemptId:string)=>{void xuexitongOfficialLoginCancel(attemptId).catch(()=>{});};
+
+function officialLoginError(error:unknown,fallback:string){
+  const code=error instanceof Error?error.message:error;
+  switch(code){
+    case "XUEXITONG_NATIVE_WINDOW_FAILED": return "无法打开某平台官方登录窗口。请检查 WebView2 是否可用，或导入 Cookie。";
+    case "XUEXITONG_NATIVE_ALREADY_OPEN": return "已有官方登录窗口。请在该窗口继续登录，或关闭后重试。";
+    case "XUEXITONG_NATIVE_COOKIES_UNAVAILABLE": return "某平台返回了登录页面，但未提供可同步的账号会话。请重新打开官方登录并试用扫码。";
+    case "XUEXITONG_NATIVE_VERIFY_FAILED": return "已收到某平台会话，但官方个人空间未能核实账号。请重新打开官方登录重试。";
+    case "XUEXITONG_CREDENTIAL_STORAGE_FAILED": return "无法安全保存本机登录会话，请检查本机凭据存储后重试。";
+    case "XUEXITONG_TASK_STOP_TIMEOUT": return "某平台任务尚未停止，请等任务结束后重试。";
+    case "CONSENT_REQUIRED": return "请先阅读并同意使用条款。";
+    default: return fallback;
+  }
+}
+
+export function useXuexitongOfficialLogin(
+  enabled:boolean,onConfirmed:(account:XuexitongSessionAccount|null)=>void,ownerUid?:string
+){
+  const [view,setView]=useState<OfficialLoginView>({phase:"idle"});
+  const active=useRef<OfficialLoginRun|null>(null);
+  const onConfirmedRef=useRef(onConfirmed);
+  useLayoutEffect(()=>{onConfirmedRef.current=onConfirmed;},[onConfirmed]);
+
+  const stop=useCallback(()=>{
+    const run=active.current;
+    active.current=null;
+    if(run?.timer!==undefined)window.clearTimeout(run.timer);
+    if(run?.attemptId)discardOfficialAttempt(run.attemptId);
+  },[]);
+
+  useLayoutEffect(()=>{
+    setView(previous=>enabled&&previous.phase==="confirmed"&&
+      (ownerUid===undefined||previous.uid===undefined||previous.uid===ownerUid)
+      ?previous:{phase:"idle"});
+    return stop;
+  },[enabled,ownerUid,stop]);
+
+  const cancel=()=>{
+    stop();
+    setView({phase:"closed"});
+  };
+
+  const start=async()=>{
+    if(!enabled||active.current)return;
+    const run:OfficialLoginRun={};
+    active.current=run;
+    setView({phase:"opening"});
+    try{
+      const reply=await xuexitongOfficialLoginOpen();
+      const attemptId=reply?.attempt_id;
+      if(typeof attemptId!=="string"||!attemptId.trim())throw new Error("INVALID_IPC_RESPONSE");
+      // If we left during open, this is the first time we can cancel the window.
+      if(active.current!==run){discardOfficialAttempt(attemptId);return;}
+      run.attemptId=attemptId;
+      setView({phase:"pending"});
+
+      const tick=async()=>{
+        run.timer=undefined;
+        if(active.current!==run)return;
+        try{
+          const poll=await xuexitongOfficialLoginPoll(attemptId);
+          if(active.current!==run)return;
+          if(poll?.state==="pending"){
+            run.timer=window.setTimeout(()=>void tick(),OFFICIAL_LOGIN_POLL_MS);
+          }else if(poll?.state==="confirmed"){
+            active.current=null;
+            const account=poll.account??null;
+            setView({phase:"confirmed",uid:account?.uid});
+            onConfirmedRef.current(account);
+          }else if(poll?.state==="closed"){
+            active.current=null;
+            setView({phase:"closed"});
+          }else throw new Error("INVALID_IPC_RESPONSE");
+        }catch(error){
+          if(active.current!==run)return;
+          stop();
+          setView({phase:"error",message:officialLoginError(error,
+            "无法确认登录状态，请重新打开官方登录窗口或导入 Cookie。")});
+        }
+      };
+      run.timer=window.setTimeout(()=>void tick(),OFFICIAL_LOGIN_POLL_MS);
+    }catch(error){
+      if(active.current!==run)return;
+      stop();
+      setView({phase:"error",message:officialLoginError(error,"无法打开官方登录窗口，请重试或导入 Cookie。")});
+    }
+  };
+  return {view,start,stop,cancel};
+}
+
+export function XuexitongOfficialLoginControls({desktop,login}:{
+  desktop:boolean;login:ReturnType<typeof useXuexitongOfficialLogin>;
 }){
+  const {view,start,cancel}=login;
+  const waiting=view.phase==="pending"||view.phase==="opening";
+  const message=!desktop?"请在prismxxt 桌面版登录。"
+    :view.phase==="opening"?"正在打开某平台官方登录窗口…"
+    :view.phase==="pending"?"请在官方窗口内完成登录，成功后会自动返回prismxxt。"
+    :view.phase==="confirmed"?"某平台登录成功。"
+    :view.phase==="closed"?"本次登录已结束。可以重新打开官方登录窗口。"
+    :view.phase==="error"?view.message
+    :"在prismxxt 内打开某平台官方页面，使用扫码或手机号登录。";
+  return <div className="sf-official-login">
+    <p className="sf-login-feedback" role="status">{message}</p>
+    <div className="actions">
+      <button type="button" disabled={!desktop||waiting} onClick={()=>void start()}>打开官方登录</button>
+      {waiting&&<button type="button" className="secondary" onClick={cancel}>取消登录</button>}
+    </div>
+  </div>;
+}
+
+export function XuexitongCookieImport({desktop,onConnected,onBusyChange}:{
+  desktop:boolean;onConnected:()=>void;onBusyChange?:(busy:boolean)=>void;
+}){
+  const formId=useId();
   const [cookie,setCookie]=useState("");
   const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState("");
-  const save=async()=>{
-    if(!cookie.trim()||busy||!desktop)return;
-    setBusy(true);setMessage("");
+  const action=useRef<symbol|null>(null);
+  const callbacks=useRef({onConnected,onBusyChange});
+  useLayoutEffect(()=>{callbacks.current={onConnected,onBusyChange};},[onConnected,onBusyChange]);
+  useLayoutEffect(()=>{
+    if(!desktop){setCookie("");setBusy(false);setMessage("");callbacks.current.onBusyChange?.(false);}
+    return ()=>{action.current=null;};
+  },[desktop]);
+
+  const saveSession=async(clear=false)=>{
+    if(!desktop||action.current||(!clear&&!cookie.trim()))return;
+    const token=Symbol();
+    action.current=token;
+    setBusy(true);callbacks.current.onBusyChange?.(true);
+    setMessage(clear?"正在清除会话…":"正在保存会话…");
     try{
-      await request<{saved:boolean}>({operation:"xuexitong.session.configure",cookie:cookie.trim()});
+      if(clear)await request<{cleared:boolean}>({operation:"xuexitong.session.clear"});
+      else await request<{saved:boolean}>({operation:"xuexitong.session.configure",cookie:cookie.trim()});
+      if(action.current!==token)return;
       setCookie("");
-      setMessage("会话已安全保存。学序正在重新检测登录和课程状态。");
-      onConnected();
-    }catch(error){setMessage(friendlyBridgeError(error));}
-    finally{setBusy(false);}
+      setMessage(clear?"已清除本机某平台会话。":"会话已保存，正在检查连接。");
+      callbacks.current.onConnected();
+    }catch(error){
+      if(action.current===token)setMessage(friendlyBridgeError(error));
+    }finally{
+      if(action.current===token){
+        action.current=null;
+        setBusy(false);callbacks.current.onBusyChange?.(false);
+      }
+    }
   };
-  const clear=async()=>{
-    if(busy||!desktop)return;
-    setBusy(true);setMessage("");
-    try{
-      await request<{cleared:boolean}>({operation:"xuexitong.session.clear"});
-      setCookie("");setMessage("已清除学序保存的学习通会话。");onConnected();
-    }catch(error){setMessage(friendlyBridgeError(error));}
-    finally{setBusy(false);}
+
+  return <div className="sf-account-cookie">
+    {!desktop&&<p className="sf-muted">请在prismxxt 桌面版导入 Cookie。</p>}
+    <form className="sf-login-form" onSubmit={event=>{event.preventDefault();void saveSession();}}>
+      <label className="sf-login-field" htmlFor={formId+"-cookie"}><span>某平台 Cookie</span>
+        <input id={formId+"-cookie"} type="password" autoComplete="off" spellCheck={false}
+          placeholder="粘贴本人有效的某平台 Cookie" value={cookie}
+          onChange={event=>setCookie(event.target.value)} disabled={!desktop||busy}/>
+      </label>
+      <div className="actions">
+        <button type="submit" disabled={!desktop||busy||!cookie.trim()}>保存登录会话</button>
+        <button type="button" className="secondary" disabled={!desktop||busy} onClick={()=>void saveSession(true)}>
+          退出并清除
+        </button>
+      </div>
+    </form>
+    <p className="sf-login-feedback" role="status">{message}</p>
+  </div>;
+}
+
+export function XuexitongLoginPanel({desktop,onConnected}:{desktop:boolean;onConnected:()=>void}){
+  const [mode,setMode]=useState<"official"|"cookie">("official");
+  const [busy,setBusy]=useState(false);
+  const [account,setAccount]=useState<XuexitongSessionAccount|null>(null);
+  const [accountError,setAccountError]=useState("");
+  const [accountRevision,refreshAccount]=useState(0);
+  useEffect(()=>{
+    if(!desktop)return;
+    let live=true;
+    void xuexitongSessionAccount().then(next=>{
+      if(live){setAccount(next);setAccountError("");}
+    }).catch(error=>{if(live)setAccountError(friendlyBridgeError(error));});
+    return ()=>{live=false;};
+  },[desktop,accountRevision]);
+  const accountChanged=(next:XuexitongSessionAccount|null)=>{
+    setAccount(next);
+    refreshAccount(revision=>revision+1);
+    onConnected();
   };
-  return <div className="sf-platform-settings-view" aria-label="学习通账号与连接">
-    <p className="sf-muted">登录会话使用 Windows 凭据管理器保存，不写入浏览器本地存储或操作日志。</p>
-    <label htmlFor="xuexitong-session-cookie">学习通 Cookie</label>
-    <input id="xuexitong-session-cookie" type="password" autoComplete="off" spellCheck={false}
-      placeholder="粘贴本人当前有效的学习通 Cookie" value={cookie}
-      onChange={event=>setCookie(event.target.value)} disabled={!desktop||busy}/>
-    <div className="actions">
-      <button type="button" disabled={!desktop||busy||!cookie.trim()} onClick={()=>void save()}>
-        {busy?"处理中…":"保存登录会话"}
-      </button>
-      <button type="button" className="secondary" disabled={!desktop||busy} onClick={()=>void clear()}>
-        退出并清除
-      </button>
+  const login=useXuexitongOfficialLogin(desktop&&mode==="official",accountChanged);
+  const switchMode=(next:typeof mode)=>{
+    if(next===mode||busy)return;
+    login.stop();
+    setMode(next);
+  };
+  return <div className="sf-platform-settings-view" aria-label="某平台账号与连接">
+    <p className="sf-muted" role="status">
+      {desktop&&account?.connected?"已连接某平台。":"未连接某平台。"}{desktop&&account?.remembered?" 本机已记住账号。":""}
+    </p>
+    {desktop&&accountError&&<p className="sf-muted">{accountError}</p>}
+    <div className="sf-login-tabs" role="group" aria-label="登录方式">
+      <button type="button" aria-pressed={mode==="official"}
+        className={"sf-login-tab"+(mode==="official"?" active":"")} disabled={busy}
+        onClick={()=>switchMode("official")}>官方登录</button>
+      <button type="button" aria-pressed={mode==="cookie"}
+        className={"sf-login-tab"+(mode==="cookie"?" active":"")} disabled={busy}
+        onClick={()=>switchMode("cookie")}>导入 Cookie</button>
     </div>
-    {message&&<p role="status">{message}</p>}
+    {mode==="official"?<XuexitongOfficialLoginControls desktop={desktop} login={login}/>
+      :<XuexitongCookieImport desktop={desktop} onConnected={()=>accountChanged(null)} onBusyChange={setBusy}/>}
   </div>;
 }
 
@@ -93,7 +273,7 @@ export function XuexitongSettingsPanel({desktop,onDraftChange}:{
     }catch(error){setNotice(friendlyBridgeError(error));}
     finally{setBusy(false);}
   };
-  return <section className="sf-platform-settings-view" aria-label="学习通参数预设">
+  return <section className="sf-platform-settings-view" aria-label="某平台参数预设">
     <p className="sf-muted">保存本机任务参数预设；课程工作台启动任务时也会同步保存速度与并发。</p>
     <div className="sf-settings-line">
       <label htmlFor="xxt-speed">播放速度预设</label>
@@ -147,27 +327,55 @@ export function XuexitongCourseDetailPanel({course,desktop}:{
   const [taskLoading,setTaskLoading]=useState(false);
   const [tasks,setTasks]=useState<XuexitongTaskItem[]>([]);
   const [taskError,setTaskError]=useState("");
+  const [pending,setPending]=useState<PendingResult|null>(null);
+  const [pendingBusy,setPendingBusy]=useState(false);
+  const [pendingError,setPendingError]=useState("");
   const [chapterSearch,setChapterSearch]=useState("");
   const [chapterFilter,setChapterFilter]=useState<ChapterFilter>("all");
   const [taskSearch,setTaskSearch]=useState("");
   const [taskFilter,setTaskFilter]=useState<TaskFilter>("all");
   const [taskCompletion,setTaskCompletion]=useState<CompletionFilter>("all");
+  // 单元默认全部折叠：只有用户点开的单元才记录为 true。
+  const [expandedUnits,setExpandedUnits]=useState<Record<string,boolean>>({});
   const taskCache=useRef(new Map<string,{items:XuexitongTaskItem[];readAt:number}>());
   useEffect(()=>{
     taskCache.current.clear();
     setChapterSearch("");
     setChapterFilter("all");
+    setExpandedUnits({});
   },[course.course_id]);
 
+  const probePending=useCallback(async()=>{
+    if(!desktop||pendingBusy)return;
+    setPendingBusy(true);setPendingError("");setPending(null);
+    try{
+      const result=await request<unknown>({operation:"xuexitong.course.pending",course_id:course.course_id});
+      if(!isXuexitongPendingScan(result))throw new Error("INVALID_IPC_RESPONSE");
+      const {tasks:sample}=result as XuexitongPendingScan&{tasks?:PendingTask[]};
+      const samples=Array.isArray(sample)?sample.filter(task=>task&&typeof task.id==="string"
+        &&typeof task.type==="string"&&typeof task.title==="string"
+        &&(task.chapter_title===undefined||typeof task.chapter_title==="string")):[];
+      setPending({...result,tasks:samples});
+    }catch(error){setPendingError(friendlyBridgeError(error));}
+    finally{setPendingBusy(false);}
+  },[desktop,pendingBusy,course.course_id]);
   const overview=chapterOverview(chapters);
   const visibleChapters=filterXuexitongChapters(chapters,chapterSearch,chapterFilter);
   const visibleTasks=filterXuexitongTasks(tasks,taskSearch,taskFilter,taskCompletion);
+  const chapterGroups=visibleChapters.reduce<{unit:string;items:Chapter[]}[]>((groups,entry)=>{
+    const unit=(entry.unit??"").trim();
+    const last=groups[groups.length-1];
+    if(!last||last.unit!==unit)groups.push({unit,items:[entry]});
+    else last.items.push(entry);
+    return groups;
+  },[]);
 
   useEffect(()=>{
     if(!desktop){setLoading(false);return;}
     let live=true;
     setLoading(true);setMessage("");setChapterError("");
     setChapters([]);
+    setExpandedUnits({});
     taskCache.current.clear();
     setExpanded(null);setTasks([]);setTaskError("");
     void request<Chapter[]>({operation:"xuexitong.chapters.list",course_id:course.course_id})
@@ -204,100 +412,166 @@ export function XuexitongCourseDetailPanel({course,desktop}:{
     return ()=>{live=false;};
   },[desktop,course.course_id,expanded,revision]);
 
-  return <section aria-label="学习通章节与任务点" className="sf-xxt-catalog">
-    <div className="section-head sf-xxt-heading">
-      <div>
+  const refresh=()=>{
+    setLoading(true);setExpanded(null);setTasks([]);setTaskError("");
+    setChapterError("");taskCache.current.clear();setRevision(value=>value+1);
+  };
+  return <section aria-label="某平台章节与任务点" className="sf-xxt-catalog">
+    <div className="sf-xxt-heading">
+      <div className="sf-xxt-heading-copy">
         <h3>章节与任务点</h3>
         <p className="sf-muted">
-          {loading?"正在读取章节…":chapterError?"章节读取失败":!desktop?"请在 Windows 桌面版读取":`显示 ${visibleChapters.length} / ${overview.total} 个章节 · 标记完成 ${overview.completed} · 待学习 ${overview.pending} · 未解锁 ${overview.locked}`}
+          {loading?"正在读取章节…":chapterError?"章节读取失败":!desktop?"请在 Windows 桌面版读取":`共 ${overview.total} 章 · 完成 ${overview.completed} · 待学习 ${overview.pending}${overview.locked>0?` · 未解锁 ${overview.locked}`:""}`}
         </p>
       </div>
-      <button type="button" className="secondary" disabled={!desktop||loading}
-        onClick={()=>{setLoading(true);setExpanded(null);setTasks([]);setTaskError("");setChapterError("");taskCache.current.clear();setRevision(value=>value+1);}}>{loading?"读取中…":"刷新章节"}</button>
+      <div className="sf-xxt-heading-actions">
+        <button type="button" className="sf-xxt-icon-button" title="刷新章节" aria-label="刷新章节"
+          disabled={!desktop||loading} onClick={refresh}>
+          <RefreshCw size={14} className={loading?"sf-xxt-spin":undefined} aria-hidden="true"/>
+        </button>
+        <button type="button" className="sf-xxt-icon-button" title="探测未完成任务点" aria-label="探测未完成任务点"
+          disabled={!desktop||pendingBusy} onClick={()=>void probePending()}>
+          {pendingBusy?<span className="sf-xxt-spin-dot" aria-hidden="true"/>:<ScanSearch size={14} aria-hidden="true"/>}
+        </button>
+      </div>
     </div>
-    <div className="sf-xxt-filters" role="group" aria-label="章节筛选">
-      <label className="sf-xxt-search"><span>搜索章节</span>
-        <input type="search" value={chapterSearch} placeholder="章节名称或 ID"
-          onChange={event=>setChapterSearch(event.target.value)}/>
-      </label>
-      <label className="sf-xxt-select"><span>章节状态</span>
-        <select value={chapterFilter} onChange={event=>setChapterFilter(event.target.value as ChapterFilter)}>
-          <option value="all">全部章节</option>
-          <option value="pending">待学习</option>
-          <option value="completed">已标记完成</option>
-          <option value="locked">未解锁</option>
-        </select>
-      </label>
-    </div>
-    {loading&&<p role="status" className="sf-muted">正在读取真实章节…</p>}
-    {chapterError&&<p role="alert">{chapterError}</p>}
-    {!desktop&&<p role="status" className="sf-muted">请在 Windows 桌面版读取真实章节。</p>}
-    {!loading&&!chapterError&&message&&<p role="status" className="sf-muted">{message}</p>}
-    {!loading&&chapters.length>0&&visibleChapters.length===0&&
-      <p className="sf-muted" role="status">没有符合当前筛选条件的章节。</p>}
-    <div className="sf-xxt-chapters">
-      {visibleChapters.map(item=><article key={item.id} className="sf-xxt-chapter">
-        <div className="sf-xxt-chapter-head">
-          <div className="sf-xxt-chapter-title">
-            <strong title={item.title+" · ID: "+item.id}>{item.title}</strong>
-          </div>
-          <span className={"sf-xxt-state "+(item.locked?"locked":item.completed?"completed":"pending")}>
-            {item.locked?"未解锁":item.completed?"已标记完成":"待学习"}
-          </span>
-          <button type="button" className="secondary" disabled={!desktop||loading||item.locked}
-            aria-expanded={expanded===item.id} aria-label={item.title+"："+(expanded===item.id?"收起任务点":"查看任务点")}
-            onClick={()=>{
-              const next=expanded===item.id?null:item.id;
-              setTasks([]);setTaskError("");setTaskLoading(next!==null);setExpanded(next);
-              setTaskSearch("");setTaskFilter("all");setTaskCompletion("all");
-            }}>
-            {expanded===item.id?"收起":"查看任务点"}
-          </button>
+    {pendingError&&<p role="alert">{pendingError}</p>}
+    {pending&&<div className="sf-xxt-pending" role="status">
+      <strong>{pending.source==="course_counter"?`平台剩余 ${pending.pending} 个任务点`:
+        pending.pending>0?`已确认至少 ${pending.pending} 个未完成任务点`:"剩余任务点总数未知"}</strong>
+      <p className="sf-muted">
+        {pending.source==="course_counter"?"来源：某平台课程统计":<>
+          已检查 {pending.checked_chapters} / {pending.pending_chapters} 个可读取的待学习章节
+          {pending.errors>0?` · ${pending.errors} 个章节读取失败`:""}
+          {pending.pending>0?" · 课程总数待核实":""}
+        </>}
+      </p>
+      {pending.tasks.length>0&&<ul className="sf-xxt-pending-list">
+        {pending.tasks.slice(0,6).map(task=><li key={task.chapter_title+":"+task.id}>
+          <span className={"sf-xxt-state pending"}>{taskLabels[task.type]??task.type}</span>
+          <span>{task.title||task.id}</span>
+          {task.chapter_title&&<em className="sf-muted">{task.chapter_title}</em>}
+        </li>)}
+      </ul>}
+    </div>}
+    {!desktop?<p role="status" className="sf-muted">请在 Windows 桌面版读取真实章节。</p>
+      :<>
+        <div className="sf-xxt-filters" role="group" aria-label="章节筛选">
+          <label className="sf-xxt-search"><span className="sf-sr-only">搜索章节</span>
+            <input type="search" value={chapterSearch} placeholder="搜索章节" aria-label="搜索章节"
+              onChange={event=>setChapterSearch(event.target.value)}/>
+          </label>
+          <label className="sf-xxt-select"><span className="sf-sr-only">章节状态</span>
+            <select aria-label="章节状态" value={chapterFilter}
+              onChange={event=>setChapterFilter(event.target.value as ChapterFilter)}>
+              <option value="all">全部</option>
+              <option value="pending">待学习</option>
+              <option value="completed">已完成</option>
+              <option value="locked">未解锁</option>
+            </select>
+          </label>
         </div>
-        {expanded===item.id&&<div className="sf-xxt-task-panel" aria-label={item.title+"的任务点"}>
-          <div className="sf-xxt-filters sf-xxt-task-filters" role="group" aria-label="任务点筛选">
-            <label className="sf-xxt-search"><span>搜索任务</span>
-              <input type="search" value={taskSearch} placeholder="任务名称"
-                onChange={event=>setTaskSearch(event.target.value)}/>
-            </label>
-            <label className="sf-xxt-select"><span>任务类型</span>
-              <select value={taskFilter} onChange={event=>setTaskFilter(event.target.value as TaskFilter)}>
-                <option value="all">全部类型</option><option value="video">视频</option>
-                <option value="audio">音频</option><option value="document">文档</option>
-                <option value="read">阅读</option><option value="workid">测验</option>
-                <option value="live">直播</option><option value="flash">交互课件</option>
-                <option value="other">其他</option>
-              </select>
-            </label>
-            <label className="sf-xxt-select"><span>任务状态</span>
-              <select value={taskCompletion} onChange={event=>setTaskCompletion(event.target.value as CompletionFilter)}>
-                <option value="all">全部状态</option><option value="pending">未完成</option>
-                <option value="completed">已标记完成</option><option value="unknown">待核验</option>
-              </select>
-            </label>
-          </div>
-          {taskLoading&&<p role="status" className="sf-muted">读取本章节任务点…</p>}
-          {taskError&&<p role="alert">{taskError}</p>}
-          {!taskLoading&&!taskError&&
-            <p className="sf-xxt-task-summary">{visibleTasks.length}/{tasks.length} 项任务
-              {tasks.length>0?" · 已标记完成 "+tasks.filter(task=>task.completed===true).length+" 项 · 待核验 "+tasks.filter(task=>task.completed===null).length+" 项":""}
-            </p>}
-          {!taskLoading&&!taskError&&visibleTasks.length===0&&
-            <p className="sf-muted" role="status">
-              {tasks.length===0?"本章节未返回可识别的任务点。":"没有符合筛选条件的任务。"}
-            </p>}
-          <ul className="sf-xxt-task-list">
-            {!taskLoading&&!taskError&&visibleTasks.map(task=><li key={task.id} className="sf-xxt-task-item">
-              <span className="sf-xxt-task-type">{taskLabels[task.type]??"其他任务"}</span>
-              <strong title={task.title}>{task.title}</strong>
-              <span className={"sf-xxt-state "+(task.completed===true?"completed":task.completed===false?"pending":"unknown")}>
-                {task.completed===true?"已标记完成":task.completed===false?"未完成":"待核验"}
-              </span>
-            </li>)}
-          </ul>
-        </div>}
-      </article>)}
-    </div>
-    <details className="sf-technical-note"><summary>数据口径</summary><p className="sf-muted sf-xxt-evidence-note">章节与任务状态来自学习通页面返回的标记，不等于官方课程总进度。</p></details>
+        {loading&&<p role="status" className="sf-muted">正在读取真实章节…</p>}
+        {chapterError&&<p role="alert">{chapterError}</p>}
+        {!loading&&!chapterError&&message&&<p role="status" className="sf-muted">{message}</p>}
+        {!loading&&chapters.length>0&&visibleChapters.length===0&&
+          <p className="sf-muted" role="status">没有符合当前筛选条件的章节。</p>}
+        <div className="sf-xxt-chapters">
+          {chapterGroups.map((group,groupIndex)=>{
+            const unitNo=chapterGroups
+              .filter((entry,index)=>index<=groupIndex&&entry.unit).length;
+            const unitKey=group.items[0].id;
+            const collapsed=!expandedUnits[unitKey];
+            return <Fragment key={"unit-"+groupIndex}>
+              {group.unit&&<button type="button" className="sf-xxt-unit"
+                aria-expanded={!collapsed}
+                aria-label={group.unit+"："+(collapsed?"展开小节":"折叠小节")}
+                onClick={()=>setExpandedUnits(current=>({...current,[unitKey]:!current[unitKey]}))}>
+                <ChevronRight size={13} className="sf-xxt-unit-chevron" aria-hidden="true"/>
+                <span className="sf-xxt-unit-no" aria-hidden="true">{unitNo}</span>
+                <strong title={group.unit}>{group.unit}</strong>
+                <em>{group.items.filter(entry=>entry.completed).length}/{group.items.length} 节</em>
+              </button>}
+              {!collapsed&&group.items.map(item=>{
+              const open=expanded===item.id;
+              return <article key={item.id} className={"sf-xxt-chapter"+(group.unit?" is-child":"")+(open?" is-open":"")}>
+              <button type="button" className="sf-xxt-chapter-toggle"
+                disabled={!desktop||loading||item.locked}
+                aria-expanded={open}
+                aria-label={item.title+"："+(open?"收起任务点":"查看任务点")}
+                onClick={()=>{
+                  const next=open?null:item.id;
+                  setTasks([]);setTaskError("");setTaskLoading(next!==null);setExpanded(next);
+                  setTaskSearch("");setTaskFilter("all");setTaskCompletion("all");
+                }}>
+                <ChevronRight size={14} className="sf-xxt-chevron" aria-hidden="true"/>
+                <strong title={item.title+" · ID: "+item.id}>{item.title}</strong>
+                <span className={"sf-xxt-state "+(item.locked?"locked":item.completed?"completed":"pending")}>
+                  {item.locked?<Lock size={11} aria-hidden="true"/>
+                    :item.completed?<CheckCircle2 size={12} aria-hidden="true"/>
+                    :<Circle size={11} aria-hidden="true"/>}
+                  {item.locked?"未解锁":item.completed?"已完成":"待学习"}
+                </span>
+              </button>
+              {open&&<div className="sf-xxt-task-panel" aria-label={item.title+"的任务点"}>
+                <label className="sf-xxt-search"><span className="sf-sr-only">搜索任务</span>
+                  <input type="search" value={taskSearch} placeholder="搜索本章任务" aria-label="搜索任务"
+                    onChange={event=>setTaskSearch(event.target.value)}/>
+                </label>
+                <div className="sf-xxt-task-filters">
+                  <label className="sf-xxt-select"><span className="sf-sr-only">任务类型</span>
+                    <select aria-label="任务类型" value={taskFilter}
+                      onChange={event=>setTaskFilter(event.target.value as TaskFilter)}>
+                      <option value="all">全部类型</option><option value="video">视频</option>
+                      <option value="audio">音频</option><option value="document">文档</option>
+                      <option value="workid">测验</option><option value="practice">练习</option>
+                      <option value="read">阅读</option>
+                      <option value="live">直播</option><option value="flash">交互课件</option>
+                      <option value="other">其他</option>
+                    </select>
+                  </label>
+                  <label className="sf-xxt-select"><span className="sf-sr-only">任务状态</span>
+                    <select aria-label="任务状态" value={taskCompletion}
+                      onChange={event=>setTaskCompletion(event.target.value as CompletionFilter)}>
+                      <option value="all">全部状态</option><option value="pending">未完成</option>
+                      <option value="completed">已完成</option><option value="unknown">待核验</option>
+                    </select>
+                  </label>
+                </div>
+                {taskLoading&&<p role="status" className="sf-muted">读取本章节任务点…</p>}
+                {taskError&&<p role="alert">{taskError}</p>}
+                {!taskLoading&&!taskError&&
+                  <p className="sf-xxt-task-summary">{visibleTasks.length}/{tasks.length} 项任务
+                    {tasks.length>0?" · 已完成 "+tasks.filter(task=>task.completed===true).length+" · 待核验 "+tasks.filter(task=>task.completed===null).length:""}
+                  </p>}
+                {!taskLoading&&!taskError&&visibleTasks.length===0&&
+                  <p className="sf-muted" role="status">
+                    {tasks.length===0?"本章节未返回可识别的任务点。":"没有符合筛选条件的任务。"}
+                  </p>}
+                <ul className="sf-xxt-task-list">
+                  {!taskLoading&&!taskError&&visibleTasks.map(task=><li key={task.id} className="sf-xxt-task-item">
+                    <span className="sf-xxt-task-type">{taskLabels[task.type]??"其他"}</span>
+                    <strong title={task.title}>{task.title}</strong>
+                    {task.completed===true
+                      ?<span className="sf-xxt-task-status completed" title="已标记完成">
+                        <CheckCircle2 size={15} aria-hidden="true"/><span className="sf-sr-only">已标记完成</span>
+                      </span>
+                      :task.completed===false
+                        ?<span className="sf-xxt-task-status pending" title="未完成">
+                          <Circle size={15} aria-hidden="true"/><span className="sf-sr-only">未完成</span>
+                        </span>
+                        :<span className="sf-xxt-task-status unknown" title="待核验">
+                          <CircleDashed size={14} aria-hidden="true"/>待核验
+                        </span>}
+                  </li>)}
+                </ul>
+              </div>}
+              </article>
+              ;})}
+            </Fragment>;
+          })}
+        </div>
+        <details className="sf-technical-note"><summary>数据口径</summary><p className="sf-muted sf-xxt-evidence-note">章节与任务状态来自某平台页面返回的标记，不等于官方课程总进度。</p></details>
+      </>}
   </section>;
 }

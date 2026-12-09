@@ -27,7 +27,7 @@ def test_session_migration_save_logout_and_no_stale_fallback(tmp_path, monkeypat
 
 def test_corrupt_store_never_falls_back(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "crypt", lambda data, protect: data)
-    store = storage.SessionStore("yuketang", "test", "test", tmp_path)
+    store = storage.SessionStore("xuexitong", "test", "test", tmp_path)
     store.path.write_bytes(b"invalid")
     with pytest.raises(storage.SessionStorageError, match="SESSION_STORAGE_FAILED"):
         store.load(fallback="old")
@@ -38,7 +38,7 @@ def test_failed_migration_does_not_delete_legacy(tmp_path, monkeypatch):
     fake = SimpleNamespace(get_password=lambda *_: "synthetic-legacy",
                            delete_password=lambda *_: pytest.fail("legacy removed before verification"))
     monkeypatch.setitem(sys.modules, "keyring", fake)
-    store = storage.SessionStore("ucampus", "test", "test", tmp_path)
+    store = storage.SessionStore("xuexitong", "test", "test", tmp_path)
     with pytest.raises(storage.SessionStorageError):
         store.load()
     assert not store.path.exists()
@@ -58,7 +58,7 @@ def test_real_windows_large_session_and_logout(tmp_path):
 def test_blank_profile_without_legacy_credentials(tmp_path, monkeypatch):
     fake = SimpleNamespace(get_password=lambda *_: None)
     monkeypatch.setitem(sys.modules, "keyring", fake)
-    store = storage.SessionStore("yuketang", "test", "test", tmp_path)
+    store = storage.SessionStore("xuexitong", "test", "test", tmp_path)
     assert store.load() is None
     assert not store.path.exists()
 
@@ -67,7 +67,14 @@ def test_unavailable_legacy_backend_is_not_reported_as_missing(tmp_path, monkeyp
     def unavailable(*_args):
         raise RuntimeError("synthetic private backend detail")
     monkeypatch.setitem(sys.modules, "keyring", SimpleNamespace(get_password=unavailable))
-    store = storage.SessionStore("ucampus", "test", "test", tmp_path)
+    store = storage.SessionStore("xuexitong", "test", "test", tmp_path)
     with pytest.raises(storage.SessionStorageError, match="^SESSION_STORAGE_FAILED$"):
         store.load()
     assert not store.path.exists()
+
+
+def test_retired_platform_is_rejected_before_touching_storage(tmp_path):
+    for platform in ("zhidao", "yuketang", "ucampus"):
+        with pytest.raises(ValueError, match="INVALID_PLATFORM"):
+            storage.SessionStore(platform, "test", "test", tmp_path)
+    assert list(tmp_path.iterdir()) == []

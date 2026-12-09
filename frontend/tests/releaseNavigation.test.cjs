@@ -31,7 +31,7 @@ test("Tauri browser failures produce a safe official link instead of leaking exc
     "@tauri-apps/api/core":{invoke:async()=>{throw Error("private native path");}}
   });
   await service.openOfficialReleases({preventDefault(){}},value=>{error=value;});
-  assert.match(error,/https:\/\/github\.com\/07xh\/StudyFlow\/releases/);
+  assert.match(error,/https:\/\/github\.com\/Elisoar111\/prismxxt\/releases/);
   assert.doesNotMatch(error,/private native path/);
 });
 

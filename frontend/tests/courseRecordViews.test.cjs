@@ -65,9 +65,4 @@ test("Escape closes shared search and clears current filter on both platforms",a
   act(()=>view.unmount());
 });
 
-test("course switches remount shared toolbar rather than leaking open search",()=>{
-  for(const platform of ["ZhidaoCourseDetailPanel.tsx","YuketangCourseDetailPanel.tsx"]){
-    const panel=fs.readFileSync(path.join(__dirname,"../src/components",platform),"utf8");
-    assert.match(panel,/<CourseRecordToolbar key=\{course.course_id\}/);
-  }
-});
+

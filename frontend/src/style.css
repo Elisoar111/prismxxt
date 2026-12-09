@@ -5,7 +5,7 @@
 .settings-card{background:var(--panel);border:1px solid var(--line);border-radius:18px}section{margin-bottom:33px}.section-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:17px}.section-head p{margin:7px 0 0}.platform-card{padding:23px}.platform-card p{min-height:30px;margin:10px 0 19px}.secondary{display:inline-flex;align-items:center;gap:8px;background:transparent;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 13px;cursor:pointer}.secondary:disabled{opacity:.55;cursor:not-allowed}.text-button{border:0;background:transparent;color:#a78bfa;display:flex;align-items:center;gap:4px;cursor:pointer}.empty{padding:42px 20px;display:flex;align-items:center;flex-direction:column;gap:13px;color:var(--muted);text-align:center}.empty strong{color:var(--text);font-size:15px}.empty span{font-size:12px}.settings-card{padding:25px}@media(max-width:900px){.nav{font-size:0}.nav{justify-content:center;padding:14px}.nav svg{flex-shrink:0}.main{padding:30px 22px}}@media(max-width:600px){.main{padding:24px 14px}h1{font-size:24px}}
 
 
-/* Independent StudyFlow credential, course and chapter surfaces */
+/* Independent prismxxt credential, course and chapter surfaces */
 .notice{margin:0 0 20px;border:1px solid #9078df4a;background:var(--panel);padding:14px 18px;border-radius:12px;font-size:13px;color:var(--text);overflow-wrap:anywhere}
 .actions{display:flex;flex-wrap:wrap;gap:9px}.actions .secondary,.actions .primary{margin:0}
 .course-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(235px,1fr));gap:16px}

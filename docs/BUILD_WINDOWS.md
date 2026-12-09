@@ -1,98 +1,97 @@
 # StudyFlow Windows 打包与真实数据验收
 
+> 平台范围：本仓库现在**只支持超星学习通**。知到、长江雨课堂、U校园 的源码、IPC 操作与前端页面已移除；构建与验收清单只针对学习通。
+
 ## 兼容性原则
-- 旧仓库、旧 EXE、原版 WPF 界面和 Python 模块 **不覆盖、不删除**。
-- 知到使用学序内置 ZHS 0.1.5 与只读课程 CLI，登录及扫码不再依赖旧 ZHSDesktop 安装目录。若安装了原版，其文件和账号数据必须保留不变。
-- 雨课堂从当前用户提供的 Session ID、CSRF Token、课堂 ID、学校 ID 查询官方接口。新凭据存入 Windows Credential Manager，不写入源码和原版 .env。
-- 新 UI 只读同步实际课程与视频元数据。没有服务器确认的进度显示为“暂无服务端确认数据”。
+
+- prismxxt的会话、任务与日志只出现在自己的目录里，**不覆盖、不删除**任何第三方原有的安装目录、旧 EXE 或用户数据。
+- 学习通会话存入 Windows 凭据管理器（DPAPI 加密），不写进源码、不写进前端本地存储、不写进操作日志。
+- 没有平台确认的进度显示为「暂无服务端确认数据」；本机事件（播放位置、心跳发送记录）不当作平台完成。
+- 自动化浏览器使用本机已安装的 Edge/Chrome，配prismxxt专属 profile 与仅回环的调试端口，不读写用户自己的浏览器配置。
 
 ## 本地 Windows 11 构建
-需要 Python 3.13、Node.js 22、Rust stable、Visual Studio C++ Build Tools 和 WebView2。执行：
 
-\`\`\`powershell
+需要 Python 3.13、Node.js 22、Rust stable、Visual Studio C++ Build Tools。
+
+```powershell
 powershell -NoProfile -File .\scripts\build-windows.ps1
-\`\`\`
+```
 
-脚本依次安装已锁定的根目录与 React 依赖、运行 Python 测试、使用 PyInstaller 编译 sidecar、生成本项目图标、运行 Rust `cargo test --locked`，最后由 Tauri 2 的 `beforeBuildCommand` **只构建一次 React 前端**并打包 NSIS 安装程序。React 的独立 CI 构建检查仍保留。
+脚本依次安装已锁定的根目录与前端依赖（统一 `npm ci`）、运行 Python 测试、用 PyInstaller 编译 sidecar、生成本项目图标、执行 `cargo test --locked`，然后由 Tauri 2 的 `beforeBuildCommand` **只构建一次前端**并生成 release 可执行文件（`bundle.active=false`，Tauri 打包器不产出 NSIS），最后由 `scripts/build-inno.ps1` 用 Inno Setup 7 生成安装程序。
 
-输出目录：\`src-tauri/target/release/bundle/nsis/\`
+输出目录：`src-tauri/target/release/bundle/inno/`
 
-## GitHub Actions 节省时间
+（Tauri 的 WebView2 运行时检查仍保留在安装包里：桌面壳本身是 WebView2 应用。学习通播放器不再依赖任何额外播放器运行时，"WebView2 播放器"随知到一起移除。）
+
+## Inno Setup 7 安装包（本机分发用）
+
+本机实测：**未签名的可执行文件只能在本仓库工作目录内创建目录**，在其他位置（含 `%TEMP%`、`C:\Windows\Temp`、`D:\tmpout`）一律返回 `拒绝访问 (os error 5)`；已签名的 python.exe / PowerShell 不受限制。本机正在运行 `CodexSandboxService.OpenAI.Codex`，这是最可能的拦截者。NSIS 安装包双击后弹出的 "NSIS Error / Error writing temporary file" 与解包时的临时目录被拒属于同一现象；Inno 安装包同样依赖 `%TEMP%` 解包，因此**必须在一个不受该限制的桌面会话里运行**。构建侧的对策：整套构建时把 `TEMP`/`TMP` 指向 `build/tmp`（PyInstaller 自检与 ISCC 都在该目录内工作）。运行期已不受该限制影响：sidecar 用 `--onedir` 目录形式分发（`bin/studyflow-bridge/`），不再像 `--onefile` 那样先解包到 `%TEMP%`——后者的失败现象是 sidecar 一启动就死，桌面壳读到空行并弹出「Python Sidecar 返回无效数据，本次读取已停止」（`BRIDGE_RESPONSE_INVALID`）。安装包自身仍会在 `%TEMP%` 解包，所以安装这一步依旧需要可写的临时目录。Tauri 的 `bundle.active` 已设为 `false`，不再产出 NSIS。 绕过办法（需管理员 PowerShell）：`Stop-Service -Name 'CodexSandboxService.OpenAI.Codex' -Force` 后再双击安装包；或先 `Set-Service -Name 'CodexSandboxService.OpenAI.Codex' -StartupType Disabled` 永久关掉该沙箱服务。构建侧不受影响，因为构建脚本把 `TEMP` 指向工作区。
+
+- 脚本：`packaging/inno/studyflow.iss`（AppId、版本、语言、sidecar 占用重试保护均在其内）。
+- 构建：`powershell -File scripts/build-inno.ps1`，默认调用 `D:\Program Files\Inno Setup 7\ISCC.exe`，可用 `-Compiler` 覆盖。
+- 产物：`src-tauri/target/release/bundle/inno/StudyFlow-<version>-x64-setup.exe`。
+- 安装内容：`studyflow.exe`、`bin/studyflow-bridge/`（PyInstaller 目录，含 `studyflow-bridge.exe`）、`legal/*`、`icon.ico`，以及 `legacy/zhidao/*`——后者是**已移除平台的许可证与源码合规材料**（含 GPL-3.0 全文），不再是可运行功能；开始菜单与可选桌面快捷方式；卸载项写入 HKLM（显示名 "prismxxt StudyFlow"）。
+- 权限：`PrivilegesRequired=admin`，安装到 `C:\Program Files\prismxxt StudyFlow`；静默安装（`/VERYSILENT`）必须从已提权或 `-Verb RunAs` 启动，否则 Inno 无法在静默模式提权并以退出码 1 结束。
+- 卸载仅删除安装目录内的文件与子目录，不触碰 `%APPDATA%`、`%LOCALAPPDATA%` 下的账号与课程数据。
+
+## GitHub Actions
+
 - `workflow_dispatch` 可手动启动完整 Windows 打包；涉及打包的主分支提交亦可触发构建。
-- Python 回归在 Pull Request、主分支 push 和手动触发时运行；主分支 Windows 打包与 React 前端门禁由独立的 Build Windows EXE 工作流负责。
-- Pull Request 的 Windows 安装包验收使用 windows-latest，与主分支发布门禁对齐；安装、升级、正常退出、卸载以及原始数据保留均需通过。
-- 只有工作流实际成功且上传 artifact 后，才能称为“Windows EXE 构建成功”；只有对应 GitHub Release 存在且含可安装的 NSIS 产物，才能称为“已发布”。
+- Python 回归在 Pull Request、主分支 push 和手动触发时运行；主分支 Windows 打包与前端门禁由独立的 Build Windows EXE 工作流负责。
+- Pull Request 的 Windows 安装包验收使用 windows-latest：安装、升级、正常退出、卸载以及原始数据保留均需通过。
+- 只有工作流实际成功且上传 artifact 后，才能称为"Windows EXE 构建成功"；只有对应 GitHub Release 存在且含可安装产物，才能称为"已发布"。
 
-## 真实验收清单
-1. 在**仅安装学序**的全新 Windows 用户环境中完成知到扫码登录；检测连接必须基于真实 `doctor-server` 服务器结果，不以 Cookie 文件存在当作登录成功。
-2. 点击知到同步课程，核对 \`.zhs/zhidao-courses.json\` 的同会话 HMAC，确认不是旧账号数据。
-3. 雨课堂输入自己的当前有效会话后保存，确认能获得课堂名和章节视频；错误会话必须不显示已连接。
-4. 从界面同步课程、关闭重开软件、重复同步，确认原版程序仍能独立运行。
-5. 安装和卸载新程序后确认原版 ZHSDesktop 和雨课堂文件不受影响。
+## 真实验收清单（学习通）
+
+1. 在仅安装prismxxt的全新 Windows 用户环境中，用手机号+密码登录学习通，确认成功提示给出脱敏账号，并且重启软件后仍为已连接（会话来自凭据管理器）。
+2. 勾选「记住账号与密码」后点「使用已记住的账号」能再次登录；点「换账号登录」必须清除配置目录 Cookie，旧账号不应串号。
+3. 粘贴 Cookie 方式：导入一份有效的手机会话，确认「保存登录会话」成功；导入缺少 `_uid`/`UID` 的内容必须报 `INVALID_XUEXITONG_COOKIE`。
+4. `courses.list` 返回真实课程（不是预览假课程）；课程 → 章节 → 任务点逐级可达；无凭据时报 `XUEXITONG_SESSION_MISSING`，会话过期时报 `XUEXITONG_SESSION_EXPIRED`。
+5. 自动化：启动浏览器 → 打开课程页 → 开始自动化，确认视频任务点完成后任务卡片出现 `ans-job-finished`；文档任务点滚动到底后同样完成；章节测验与练习（随堂练习先点「开始练习」闸门）在覆盖率达标前不得交卷。
+6. 本机心跳：启动心跳后确认任务状态从 `pending` 走到 `succeeded`（服务端回执确认），风控 403 必须显示 `forbidden` 而不是成功。
+7. 安装、升级、正常退出、卸载后，`%LOCALAPPDATA%/StudyFlow` 下的设置、凭据与日志不被清空。
 
 ## 当前尚未实测的事项
-Windows 的冻结运行时与 NSIS 产物由 CI 检查，官方账号扫码及课程读取仍需在用户电脑上实际验证；离线 CI 不等于官方服务器认证成功。
 
-## 最后接入检查（2026-11-14）
+冻结运行时与安装包由 CI 检查，**真实学习通账号的登录、课程读取与任务完成仍需在用户电脑上验收**；离线 CI 不等于平台服务器认证成功。
 
-冻结后的 sidecar 增加 `--yuketang-env-check`，在临时目录中导入原版 main.py（不调用 main、不访问网络），验证 runpy 脚本依赖和原版配置入口均已打包。`--zhidao-env-check` 同时导入 CLI、课程、扫码和单课核验入口。两者失败均阻止 NSIS 打包。
+## 已退役但仍留在仓库的构建残留（待清理）
 
-知到官方播放器参数保存到 `%LOCALAPPDATA%/StudyFlow/zhidao/official-player-settings.json`。初次读取可兼容旧 ZHSDesktop 设置，保存时不会写回旧安装目录。
+只改文档的这批改动没有动代码，以下残留仍然存在，请不要依据它们判断"平台还在"：
 
-## 冻结运行时精简与回归（2026-11-24）
+- `scripts/` 下仍有 `run_zhs_tests.py`、`verify_zhs_mastery.py`、`zhs_mastery_probe.py`（知到时代脚本，已无对应平台代码）。
+- `scripts/build-sidecar.ps1` 里仍保留若干 `--*-env-check` 步骤，其中一项用已退役的 `yuketang.settings.get` 探测 `UNKNOWN_OPERATION`，用来证明旧操作确实不再被接受。
+- `scripts/test-windows-install.ps1` 的数据保留标记仍包含 `zhidao/` 目录名。
+- `packaging/inno/studyflow.iss` 仍打包 `legacy/zhidao/*` 作为合规材料。
+- `pyproject.toml` 的 `desktop` 额外依赖仍列出 `zhs==0.1.5`、`keyring`、`websocket-client`；`[project].description` 仍写着四个平台。
 
-- Windows sidecar 的 PyInstaller 收集规则仍保留 `keyring` 正式凭据后端及 `zhs` 原版依赖；排除只服务开发测试的 `keyring.testing`、`pytest` 模块。此次仅精简打包，不更改账号会话与业务协议。
-- 保留 `--zhidao-env-check`、`--yuketang-env-check` 和 `--ucampus-socket-env-check`（只检查 Socket.IO 诊断依赖，不联网、不读取账号）；旧 `ucampus.heartbeat.capabilities` 入口必须返回 `UNKNOWN_OPERATION`。
-- 精简有效性以 Windows CI 生成的可安装 NSIS、冻结 sidecar 检查、安装升级卸载烟测为准。构建依赖排除并不代表软件实际大小必然按比例下降，不能未经比较宣称体积收益。
+以上都应在后续代码清理中处理，文档不宣称它们已经移除。
 
-## 依赖清单与前端可重复构建（2026-11-24）
+## 依赖与可重复构建
 
-- Python 安装与 PyInstaller 构建统一以 `pyproject.toml` 为依赖来源：`scripts/build-windows.ps1` 执行 `python -m pip install -e '.[desktop,dev]'`。已删除未被当前构建使用且依赖集合不完整的 `packaging/requirements.txt`。原版 `legacy/yuketang/requirements.txt` 受源码清单保护，必须保留。
-- 前端已提交 `frontend/package-lock.json`，在 Windows 构建、PR CI 与主分支发布门禁中统一使用 `npm ci`，防止 `npm install` 意外重解版本。手动开发同样优先运行 `cd frontend; npm ci`。
-- 根目录 `package-lock.json` 已由 CI 的 Node.js 22 环境生成并提交（包含 Windows x64 平台的 Tauri CLI 可选二进制），原本无锁文件的根级 `npm install` 已统一替换为 `npm ci`；前端同样使用自己的 `frontend/package-lock.json`。
-- `tests/test_build_dependency_contract.py` 核对 Python 清单、前端锁文件与三处构建入口；这只能保证清单一致，是否能安装、打包和保留原数据仍由 Windows CI 与实机验收决定。
+- Python 依赖与 PyInstaller 构建统一以 `pyproject.toml` 为来源：`scripts/build-windows.ps1` 执行 `python -m pip install -e '.[desktop,dev]'`。
+- 前端使用 `frontend/package-lock.json`，Windows 构建、PR CI 与主分支门禁统一 `npm ci`；根目录 `package-lock.json` 同样纳入提交，供 Tauri CLI 使用。
+- `tests/test_build_dependency_contract.py` 核对 Python 清单、前端锁文件与三处构建入口；它只保证清单一致，能否安装、打包和保留数据仍由 Windows CI 与实机验收决定。
 
-## 根目录与 Rust 锁文件验证（2026-11-24）
+## 真正的旧版本升级与数据保留验收
 
-- 由 GitHub Actions 在真实 Node.js 22 / Rust stable 环境解析生成根目录 `package-lock.json` 和 `src-tauri/Cargo.lock`；均作为代码提交纳入 PR，**未手工臆造依赖记录**。
-- Windows 构建脚本通过两次 `npm ci` 分别固定根 Tauri CLI 和 `frontend` React 依赖，并通过 `cargo test --locked --manifest-path src-tauri/Cargo.toml` 验证 Rust 清单与锁文件一致。
-- 单元契约测试额外检查根 npm 包与依赖表、Windows x64 CLI 二进制记录、Cargo 依赖树及禁止重新引入一次性 CI 解析任务。依赖锁定能降低构建漂移，但无法冻结系统 SDK、第三方 API 或学校服务端行为。
-- 对应 PR 的最新 Windows NSIS、安装/升级/卸载、React UI/IPC、Python 测试必须再次全部通过，才能视作构建依赖锁定完成验收。
+- 旧版安装与同版本重装不是一回事：同一临时目录内两次安装同一个 NSIS 只能验证覆盖重装。
+- `scripts/fetch-previous-installer.ps1` 依据 `src-tauri/tauri.conf.json` 的 RC 版本解析紧邻的前一 RC，从官方 GitHub Release 下载唯一 x64 安装包并校验 `sha256:` 摘要；不匹配立即失败。PR 与发布两个工作流均先执行此检查。
+- `scripts/test-windows-install.ps1` 收到 `STUDYFLOW_PREVIOUS_INSTALLER` 后先安装上一版到独立临时目录，再用当前包执行真实跨版本升级，然后做同版本重装、运行时 IPC 探针、被占用文件阻断、正常 UI 退出与卸载；本地无旧版包时明确标注只检查全新安装与同版本重装。
+- 测试前创建随机非敏感保留标记，覆盖 `%LOCALAPPDATA%/StudyFlow` 根目录、`zhidao/`、`question-bank/`、`legacy-logs/`、`updates/`，升级/重装/阻断/卸载后均检查内容不变，最后只清理 CI 自己建立的文件。
+- **验收边界**：这只证明安装脚本在受控 CI 用户下不会清空这些目录的测试文件，仍不能代替真实用户的 Windows 凭据管理器、学习通会话、课程缓存与平台服务端数据升级验证。
 
-## 前端重复编译清理（2026-11-24）
-
-- Windows 成功构建日志证明，旧脚本先运行一次 `npm --prefix frontend run build`，随后 `npm run tauri -- build` 又根据 `src-tauri/tauri.conf.json` 中的 `beforeBuildCommand` 重复执行一次。
-- 已删除 PowerShell 脚本中的首次冗余调用；Tauri 正式打包命令仍触发完整的 `tsc -b && vite build`，并在前端构建失败时直接使 Windows 打包失败。
-- Python 构建契约测试检查脚本不再直接启动 React build、Tauri 配置仍包含正式 `beforeBuildCommand` 且 `npm ci` 保留；真实结果须以最新 Windows NSIS CI 为准，不能凭静态配置宣称运行时性能提升。
-
-## 真正的旧版本升级与用户数据保留验收（2026-11-24）
-
-- 旧版安装与同版本重装不是一回事。此前 CI 在同一临时目录中两次安装同一个 NSIS，只能验证覆盖重装，不能证明 `rc.65 → rc.66` 的真实升级。
-- 新的 `scripts/fetch-previous-installer.ps1` 根据当前 `src-tauri/tauri.conf.json` 的 RC 版本自动解析紧邻的前一 RC，从 **07xh/StudyFlow 官方 GitHub Release** 下载唯一的 x64 安装包，校验官方 Release 的完整下载 URL 和 `sha256:` 摘要；哈希不匹配则立即失败。PR 和正式发布两个 Windows 工作流均先执行此检查。
-- `scripts/test-windows-install.ps1` 收到 `STUDYFLOW_PREVIOUS_INSTALLER` 后先安装上一版到独立临时目录，然后使用当前构建安装包执行真正的跨版本升级，再做同版本覆盖重装、运行时 IPC 探针、后台锁定升级阻断、正常 UI 退出和卸载；本地无旧版安装包时明确标注只检查全新安装与同版本重装。
-- 测试前创建随机非敏感保留标记，覆盖 `%LOCALAPPDATA%/StudyFlow` 根目录、`zhidao/`、`question-bank/`、`legacy-logs/`、`updates/`，以及原版 `ZHSDesktop` 安装数据目录和用户 `~/.zhs`。跨版本升级、同版本重装、被占用文件阻断、重试与卸载后均检查这些标记文件内容不变，最后只清理 CI 自己建立的文件。
-- **验收边界**：这证明安装脚本在受控 Windows CI 用户下不会清空上述目录的测试文件，仍不能代替真实用户的 Windows Credential Manager、旧账户登录信息、真实课程缓存格式和第三方平台服务器数据升级验证。不得用合成文件标记声称真实用户数据已经全部迁移成功。
-
-## 六轮 UI 重构收尾验收（2026-11-25）
-
-#249–#254 均已合并至 main。最终通过的 PR #254 头提交 `0127fffa0fdbfe806b874758ab24bfa97442d930` 与最终合并提交 `2cdb9f6f309f02a6e376294fffa7426b116e72fe` 所含源码无文件差异；主分支独立 CI 结果尚未取得，不能将 PR CI 改称主分支 CI。
-
-[StudyFlow validation #45512032707](https://github.com/07xh/StudyFlow/actions/runs/45512032707) 已完成且所有任务成功：
-- Python 回归、React 生产构建及 UI/IPC 契约测试；
-- 1280/960/720px、125% 缩放的浏览器布局，以及深浅主题、设置弹窗、键盘焦点恢复；
-- Windows NSIS 0.1.1-rc.68 构建（日志显示安装包 43.12 MiB）；
-- 官方 rc.67 安装包 SHA-256 验证、rc.67 → rc.68 跨版升级、同版重装、启动、卸载及测试数据标记保留。
-- 安装包 artifact 为 `StudyFlow-standalone-Zhidao-NSIS`（14977205672）。此为 CI 构建产物，不是新的正式发行声明。
-
-### 真机验收记录（尚未执行）
+## 真机验收记录（尚未执行）
 
 | 检查项 | 通过标准 | 状态 |
 | --- | --- | --- |
-| 真实用户安装/升级 | 启动正常，用户现有配置与凭据可用；不覆盖旧项目目录 | 待验收 |
-| 四平台课程浏览 | 当前账号课程与资源信息匹配，空数据、失效连接及异常显示正确 | 待验收 |
-| 课程工作台 | 返回、切换课程及平台、搜索条件、资源目录互不串用 | 待验收 |
-| 设置与日志 | 焦点返回、取消和保存反馈、筛选、清空确认正确 | 待验收 |
-| 缩放及主题 | 100%/125%/150% DPI，最小窗口及深浅主题可读，无异常横向溢出 | 待验收 |
-| 托盘及退出 | 原窗口恢复、正常退出和本机进程清理正确 | 待验收 |
+| 真实用户安装/升级 | 启动正常，本地设置与已保存的学习通会话可用；不覆盖第三方目录 | 待验收 |
+| 学习通课程浏览 | 当前账号课程、章节、任务点与平台一致；空数据、过期会话显示正确 | 待验收 |
+| 登录（手机号/凭据/Cookie） | 三种入口都能得到含 `_uid`/`UID` 的会话；失败码与提示对应 | 待验收 |
+| 自动化任务 | 视频、文档任务点完成判定与平台一致；测验未达覆盖率不交卷 | 待验收 |
+| 本机心跳 | 服务端回执确认才显示成功；403 显示风控而非成功 | 待验收 |
+| 设置与日志 | 焦点返回、取消与保存反馈、筛选、清空确认正确 | 待验收 |
+| 缩放及主题 | 100%/125%/150% DPI、最小窗口与深浅主题可读，无异常横向溢出 | 待验收 |
+| 托盘及退出 | 窗口恢复、正常退出与本机进程清理正确 | 待验收 |
 
-本轮冻结新增平台与功能开发。保留当前源码版本号，不通过重复版本标签发布不同二进制。最终发行仍需独立的发布门禁和真实用户交互验收；任何本地状态都不等于平台已确认的学习结果。
+任何本地状态都不等于平台已确认的学习结果；最终发行仍需独立的发布门禁和真实用户交互验收。

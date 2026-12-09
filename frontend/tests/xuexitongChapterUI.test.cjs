@@ -10,8 +10,8 @@ test("third platform chapter UI reuses read-only IPC, filters and avoids redunda
     if(message.operation==="xuexitong.chapters.list"){
       chapterCalls++;
       return [
-        {id:"42",title:"第一节 电路基础",completed:false,locked:false},
-        {id:"43",title:"第二节 交流电",completed:true,locked:false}
+        {id:"42",title:"第一节 电路基础",completed:false,locked:false,unit:"第一章 电路"},
+        {id:"43",title:"第二节 交流电",completed:true,locked:false,unit:"第一章 电路"}
       ];
     }
     if(message.operation==="xuexitong.chapter.tasks"){
@@ -37,6 +37,23 @@ test("third platform chapter UI reuses read-only IPC, filters and avoids redunda
       view=create(React.createElement(XuexitongCourseDetailPanel,{course,desktop:true}));
     });
     assert.equal(chapterCalls,1);
+    const units=view.root.findAllByProps({className:"sf-xxt-unit"});
+    assert.equal(units.length,1);
+    assert.match(JSON.stringify(view.toJSON()),/第一章 电路/);
+    assert.equal(units[0].findAllByType("em")[0].props.children.join(""),"1/2 节");
+    const unitButton=()=>view.root.findAllByType("button").find(node=>
+      node.props.className==="sf-xxt-unit"
+    );
+    assert.equal(unitButton().props["aria-expanded"],false);
+    assert.equal(view.root.findAllByProps({className:"sf-xxt-chapter is-child"}).length,0);
+    await act(async()=>{unitButton().props.onClick();});
+    assert.equal(unitButton().props["aria-expanded"],true);
+    assert.equal(view.root.findAllByProps({className:"sf-xxt-chapter is-child"}).length,2);
+    await act(async()=>{unitButton().props.onClick();});
+    assert.equal(unitButton().props["aria-expanded"],false);
+    assert.equal(view.root.findAllByProps({className:"sf-xxt-chapter is-child"}).length,0);
+    await act(async()=>{unitButton().props.onClick();});
+    assert.equal(view.root.findAllByProps({className:"sf-xxt-chapter is-child"}).length,2);
     const button=label=>view.root.findAllByType("button").find(node=>
       node.props["aria-label"]?.includes(label)
     );
@@ -61,10 +78,11 @@ test("third platform chapter UI reuses read-only IPC, filters and avoids redunda
     await act(async()=>{button("查看任务点").props.onClick();});
     assert.equal(taskCalls,1,"reopening a chapter should reuse recent server metadata");
     const refresh=view.root.findAllByType("button").find(node=>
-      node.props.children==="刷新章节"
+      node.props["aria-label"]==="刷新章节"
     );
     await act(async()=>{refresh.props.onClick();});
     assert.equal(chapterCalls,2);
+    await act(async()=>{unitButton().props.onClick();});
     await act(async()=>{button("查看任务点").props.onClick();});
     assert.equal(taskCalls,2,"explicit refresh invalidates previous task metadata");
   }finally{

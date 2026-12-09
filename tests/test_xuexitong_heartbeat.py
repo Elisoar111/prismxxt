@@ -319,7 +319,7 @@ class TestRunner(unittest.TestCase):
         for bad in (dict(speed=0.1), dict(speed=2.5),
                     dict(heartbeat_interval_video_seconds=10),
                     dict(heartbeat_interval_video_seconds=120),
-                    dict(max_workers=0), dict(max_workers=5), dict(dtype="Slides")):
+                    dict(max_workers=0), dict(max_workers=9), dict(dtype="Slides")):
             with self.subTest(bad=bad):
                 with self.assertRaises(ValueError):
                     RunConfig(**bad).validate()
@@ -727,7 +727,16 @@ class TestRunnerAuditFixes(unittest.TestCase):
     """审计整改：虚构完成包隔离、403 恢复、暂停计时、退出边界、队列取消。"""
 
     def test_settings_contract_is_the_default(self) -> None:
-        config = RunConfig.from_settings(None)
+        # Read the shipped contract, not whatever this machine saved: the real
+        # settings file lives under LOCALAPPDATA and makes the defaults untestable.
+        import tempfile
+        from pathlib import Path as _Path
+        from unittest import mock
+        from studyflow.platforms.xuexitong import settings as settings_module
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(settings_module, "_path",
+                                   lambda: _Path(tmp) / "settings-v1.json"):
+                config = RunConfig.from_settings(None)
         self.assertEqual(config.speed, 1.0)
         self.assertEqual(config.max_workers, 2)
         self.assertTrue(config.randomize_interval)

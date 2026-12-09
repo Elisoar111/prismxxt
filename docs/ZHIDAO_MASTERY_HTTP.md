@@ -1,3 +1,5 @@
+> **已归档（2026-12-04）：本文记录的是已从代码中移除的平台。** prismxxt现在只支持超星学习通（xuexitong），对应源码、IPC 操作与前端页面均已删除；本文仅作历史记录保留，不代表当前能力。处置建议见 [旧平台文档处置建议](DEPRECATED_PLATFORM_DOCS.md)。
+
 # 知到 AI 课程掌握度：纯 HTTP 接入（`secretStr` 已还原）
 
 日期：2026-11-21　样本：`appcomm-user.zhihuishu.com_2026_11_21_22_51_12.har`（31 条业务帧 + 3 条 OPTIONS 预检）

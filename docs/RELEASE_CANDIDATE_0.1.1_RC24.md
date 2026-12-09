@@ -1,4 +1,4 @@
-# 学序 StudyFlow 0.1.1-rc.24｜知到 ZHS 启动可靠性修复
+# prismxxt StudyFlow 0.1.1-rc.24｜知到 ZHS 启动可靠性修复
 
 ## 修复内容
 
@@ -12,4 +12,4 @@
 
 - 针对修复代码：300 项 Python 回归测试和 170 项前端测试通过；TypeScript/Vite 生产构建及浏览器布局检查通过。另由 Windows GitHub Actions 验证 NSIS 构建和安装升级。
 - GitHub Actions 绿灯只能证明构建和离线回归；知到真实账号的课程访问、平台记账、并发兼容性及具体退出码原因，仍须在 Windows 真机核对。
-- rc.23 是上一版，rc.24 是单独补丁；升级后可在学序内查看此更新说明。
+- rc.23 是上一版，rc.24 是单独补丁；升级后可在prismxxt内查看此更新说明。
