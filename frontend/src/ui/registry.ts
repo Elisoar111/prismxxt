@@ -12,10 +12,10 @@ export interface PlatformDefinition {
 /**
  * UI extension point. Only register an adapter after the local Python backend
  * supports its operations. An entry in this registry never implies login works.
- * prismxxt 只支持某平台；其它平台不再出现在界面中。
+ * prismxxt 只支持学习通；其它平台不再出现在界面中。
  */
 export const platformRegistry:readonly PlatformDefinition[] = [
-  {id:"xuexitong",name:"某平台",mark:"某",summary:"课程、章节任务与浏览器自动化",color:"violet",
+  {id:"xuexitong",name:"学习通",mark:"学",summary:"课程、章节任务与浏览器自动化",color:"violet",
    capabilities:{legacyLogin:false,videoList:false,sessionConfiguration:true}},
 ];
 

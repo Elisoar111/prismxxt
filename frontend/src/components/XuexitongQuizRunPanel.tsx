@@ -97,12 +97,12 @@ export function XuexitongQuizRunPanel({courseId,desktop,pollAttempts=30,pollMs=3
           if(stamp!==generation.current)return;
           const state=await xuexitongBrowserLoginCheck().catch(()=>null);
           if(state&&state.logged_in===true){loggedIn=true;break;}
-          setLoginHint(i<2?"正在打开prismxxt 浏览器…":"请在prismxxt 浏览器窗口里登录某平台（扫码或手机号），登录后会自动继续…");
+          setLoginHint(i<2?"正在打开prismxxt 浏览器…":"请在prismxxt 浏览器窗口里登录学习通（扫码或手机号），登录后会自动继续…");
           await sleep(pollMs);
         }
         if(!loggedIn){
           if(stamp===generation.current){
-            setActionError("prismxxt 浏览器还没有登录某平台。请在弹出的浏览器窗口里完成登录，然后再次点「开始」。");
+            setActionError("prismxxt 浏览器还没有登录学习通。请在弹出的浏览器窗口里完成登录，然后再次点「开始」。");
             setLoginHint("");
           }
           return;
@@ -128,9 +128,9 @@ export function XuexitongQuizRunPanel({courseId,desktop,pollAttempts=30,pollMs=3
 
   const logs=own?.run_id&&logState?.id===own.run_id?logState:null;
   const state=error?"状态待核实":!desktop?"仅桌面版可用":!status?"正在读取":otherRun?"自动化已被占用":own?labels[own.state]:"空闲";
-  const browserLine=!desktop?"":browser?(browser.running?"浏览器已启动，可在浏览器窗口登录某平台":"浏览器未启动，点「开始」会自动打开"):"";
+  const browserLine=!desktop?"":browser?(browser.running?"浏览器已启动，可在浏览器窗口登录学习通":"浏览器未启动，点「开始」会自动打开"):"";
   return <div className="sf-xxt-quiz-run" aria-label="习题运行">
-    <p className="sf-hint">习题使用浏览器自动化，只填答案并点击「暂时保存」、不提交。请先登录某平台，并在「设置 → AI 答题」启用已配置的模型。</p>
+    <p className="sf-hint">习题使用浏览器自动化，只填答案并点击「暂时保存」、不提交。请先登录学习通，并在「设置 → AI 答题」启用已配置的模型。</p>
     {browserLine?<p className="sf-hint" role="status">{browserLine}</p>:null}
     <div className="sf-actions actions">
       <button type="button" className="primary" disabled={!canStart} onClick={()=>void control("start")}>开始</button>

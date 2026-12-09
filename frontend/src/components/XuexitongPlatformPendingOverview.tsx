@@ -69,12 +69,12 @@ export function XuexitongPlatformPendingOverview({courseId,desktop}:{courseId:st
         </div>
         {scan&&readAt?<p>
           {chapters?<>已检查 {chapters.checked_chapters} / {chapters.pending_chapters} 个待学习章节</>
-            :"来源：某平台课程统计"}
+            :"来源：学习通课程统计"}
           {scan.errors>0?" · "+scan.errors+" 个章节读取失败":""}
           {partial&&count===null?" · 无法确认剩余任务点总数":""}
           {" · 读取于 "}<time dateTime={readAt.toISOString()}>{readAt.toLocaleTimeString()}</time>
         </p>:desktop&&pending.kind==="failed"?<p>{pending.error}，可刷新重试。</p>:
-          <p>{desktop?"从某平台读取，不计入本地运行任务。":"请在桌面端连接某平台后读取。"}</p>}
+          <p>{desktop?"从学习通读取，不计入本地运行任务。":"请在桌面端连接学习通后读取。"}</p>}
       </div>
     </div>
     <button type="button" className="secondary" disabled={!desktop||querying} onClick={()=>void refresh()}>

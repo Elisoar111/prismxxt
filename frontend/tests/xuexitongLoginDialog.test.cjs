@@ -157,7 +157,7 @@ test("confirming publishes only to the latest account callback and does not canc
       await act(async()=>inFlight.resolve(confirmed(returned)));
       assert.deepEqual(changes,[]);
       assert.deepEqual(current,[returned??null]);
-      assert.ok(hasStatus(view,"某平台登录成功"));
+      assert.ok(hasStatus(view,"学习通登录成功"));
       assert.equal(timers.size,0);
       assert.deepEqual(requests,[[open,undefined],[poll,{attemptId:a}]]);
     });

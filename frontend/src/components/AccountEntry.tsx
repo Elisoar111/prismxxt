@@ -13,7 +13,7 @@ export function AccountEntry({account,onOpen}:{
   const avatarKey=source?JSON.stringify([account?.uid,source]):"";
   const avatar=avatarKey===failedAvatar?"":source;
   const initials=name?name.slice(-2):"";
-  const label=name?`某平台账号：${name}`:account?.connected?"某平台已登录":"登录某平台";
+  const label=name?`学习通账号：${name}`:account?.connected?"学习通已登录":"登录学习通";
   return <button type="button" className="sf-account-entry" onClick={onOpen}
     title={label} aria-label={label}>
     <span className="sf-account-avatar" aria-hidden="true">

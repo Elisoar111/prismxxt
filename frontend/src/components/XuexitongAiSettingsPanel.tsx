@@ -1,4 +1,4 @@
-// 某平台 AI 答题设置：提供商列表、模型目录与密钥集中放在「设置 → AI 答题」。
+// 学习通 AI 答题设置：提供商列表、模型目录与密钥集中放在「设置 → AI 答题」。
 // 密钥只上行不回显；面板只显示「密钥已保存 / 未设置」，草稿里的 api_key 只在本次输入时存在。
 import {useCallback,useEffect,useRef,useState,type CSSProperties,type KeyboardEvent,type MouseEvent} from "react";
 import type {TaskRecorder} from "../activity";

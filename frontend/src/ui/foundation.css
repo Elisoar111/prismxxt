@@ -1632,9 +1632,20 @@
 .sf-shell .sf-platform-workspace,.sf-shell .sf-course-workspace{
   display:flex;
   flex-direction:column;
-  gap:11px;
+  gap:8px;
   min-width:0;
 }
+.sf-shell .sf-platform-workspace{position:relative}
+.sf-shell .sf-platform-workspace>.sf-platform-toolbar.actions{
+  position:absolute;
+  top:14px;
+  right:14px;
+  z-index:3;
+}
+.sf-shell .sf-platform-workspace>.sf-platform-courses{padding-top:14px}
+.sf-shell .sf-platform-workspace>.sf-platform-courses .section-head{padding-right:150px}
+.sf-shell .sf-platform-courses .section-head{margin-bottom:10px}
+.sf-shell .sf-platform-courses .sf-search-toolbar{margin:0 0 10px}
 .sf-shell :is(.main,.sf-settings-modal-body) .sf-fold{
   display:block;
   min-width:0;

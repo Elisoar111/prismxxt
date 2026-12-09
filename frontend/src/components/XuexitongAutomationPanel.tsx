@@ -1,4 +1,4 @@
-// 某平台浏览器自动化面板：前端只负责展示与控制，真正的浏览器驱动在 Python 侧。
+// 学习通浏览器自动化面板：前端只负责展示与控制，真正的浏览器驱动在 Python 侧。
 // 面板原样呈现后端返回的状态、统计与日志，不在本地推算进度。
 // 后端尚未实现的操作（例如 UNKNOWN_OPERATION）降级为一行人话提示，不抛异常。
 import {useCallback,useEffect,useRef,useState} from "react";
@@ -307,7 +307,7 @@ const [taskMode,setTaskMode]=useState<XuexitongTaskMode>("all");
   const chaptersDone=chapters.filter(item=>item.state==="done").length;
   const activeChapters=chapters.filter(item=>item.state==="running");
 
-  return <section className="sf-xxt-auto" aria-label="某平台浏览器自动化">
+  return <section className="sf-xxt-auto" aria-label="学习通浏览器自动化">
     {compact?null:<div className="sf-xxt-auto-heading">
       <div>
         <h3>浏览器自动化</h3>

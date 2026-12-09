@@ -79,7 +79,7 @@ test("header renders nickname and portrait, falls back after an image error, and
   let view;
   act(()=>{view=create(entry(a));});
   assert.equal(view.root.findByType("img").props.src,a.avatar_url);
-  assert.equal(view.root.findByType("button").props["aria-label"],"某平台账号：当前昵称");
+  assert.equal(view.root.findByType("button").props["aria-label"],"学习通账号：当前昵称");
   const priorError=view.root.findByType("img").props.onError;
   act(()=>priorError());
   assert.equal(view.root.findAllByType("img").length,0);
@@ -89,6 +89,6 @@ test("header renders nickname and portrait, falls back after an image error, and
   assert.equal(view.root.findByType("img").props.src,b.avatar_url);
   act(()=>view.update(entry({...b,connected:false})));
   assert.equal(view.root.findAllByType("img").length,0);
-  assert.equal(view.root.findByType("button").props["aria-label"],"登录某平台");
+  assert.equal(view.root.findByType("button").props["aria-label"],"登录学习通");
   act(()=>view.unmount());
 });

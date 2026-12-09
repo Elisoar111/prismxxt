@@ -1,6 +1,6 @@
 import type {Course, Platform} from "./types";
 
-export const platformNames: Record<Platform, string> = {xuexitong: "某平台"};
+export const platformNames: Record<Platform, string> = {xuexitong: "学习通"};
 
 export type CoursePresentation = {
   status: "cached" | "verified" | "unverified";

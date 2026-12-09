@@ -91,7 +91,7 @@ test('quiz start refuses to run until the app browser is logged in',async()=>{
   await click(view,'开始');
   for(let i=0;i<10&&started===0;i++){await act(async()=>{await new Promise(r=>setTimeout(r,5));});}
   assert.equal(started,0);
-  assert.match(output(view),/还没有登录某平台/);
+  assert.match(output(view),/还没有登录学习通/);
  },{pollAttempts:2,pollMs:0});
 });
 

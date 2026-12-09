@@ -5,12 +5,20 @@ import {Download,FolderOpen,History,RefreshCw} from "lucide-react";
 import {friendlyUpdateError,request,type AvailableUpdate,type UpdateSettings} from "../bridge";
 import {OFFICIAL_RELEASES_URL,openOfficialReleases,openLatestRelease} from "../releaseNavigation";
 
+const mirrorLabels:Record<string,string>={
+  "gh-proxy.org":"gh-proxy 主站 · 推荐",
+  "v4.gh-proxy.org":"gh-proxy v4 · IPv4 优先",
+  "v6.gh-proxy.org":"gh-proxy v6 · IPv6 优先",
+  "gh-proxy.com":"gh-proxy.com · 检查更新加速",
+  "ghfast.top":"ghfast.top · 备用线路",
+};
+
 export function UpdatePanel({desktop,visible,onDownloaded,onOpenChangelog,embedded=false}:{
   desktop:boolean;visible:boolean;onDownloaded:(message:string)=>void;onOpenChangelog:()=>void;embedded?:boolean;
 }){
-  const [settings,setSettings]=useState<UpdateSettings>({channel:"beta",mode:"download",source:"auto",fallback:true});
+  const [settings,setSettings]=useState<UpdateSettings>({channel:"beta",mode:"download",source:"auto",mirror:"auto",fallback:true});
   const [current,setCurrent]=useState("");
-  const [sources,setSources]=useState<{github:boolean;proxy:boolean}>({github:true,proxy:true});
+  const [sources,setSources]=useState<{github:boolean;proxy:boolean;mirrors?:string[]}>({github:true,proxy:true});
   const [release,setRelease]=useState<AvailableUpdate|null>(null);
   const [busy,setBusy]=useState(false);
   const [loaded,setLoaded]=useState(false);
@@ -20,10 +28,10 @@ export function UpdatePanel({desktop,visible,onDownloaded,onOpenChangelog,embedd
   notify.current=onDownloaded;
 
   async function download(version:string,update:AvailableUpdate){
-    const result=await request<{filename:string;sha256:string;source:"github"|"gh-proxy.org"|"ghfast.top"|"cache"}>({operation:"updates.download",
+    const result=await request<{filename:string;sha256:string;source:string}>({operation:"updates.download",
       current_version:version,release_version:update.version});
     setDownloaded(result.filename);
-    const used=result.source==="gh-proxy.org"?"gh-proxy.org":result.source==="ghfast.top"?"ghfast.top":result.source==="github"?"GitHub 官方源":"已缓存的校验通过安装包";
+    const used=result.source==="cache"?"已缓存的校验通过安装包":result.source==="github"?"GitHub 官方源":result.source;
     const text="新版本已下载并通过 SHA-256 校验（"+used+"），可在设置中打开更新目录安装。";
     setMessage(text);notify.current(text);
   }
@@ -49,7 +57,7 @@ export function UpdatePanel({desktop,visible,onDownloaded,onOpenChangelog,embedd
     if(!desktop)return;
     let active=true;
     setBusy(true);
-    void Promise.all([getVersion(),request<UpdateSettings>({operation:"updates.settings.get"}),request<{github:boolean;proxy:boolean}>({operation:"updates.sources"})])
+    void Promise.all([getVersion(),request<UpdateSettings>({operation:"updates.settings.get"}),request<{github:boolean;proxy:boolean;mirrors?:string[]}>({operation:"updates.sources"})])
       .then(async([version,preference,available])=>{
         if(!active)return;
         setCurrent(version);setSettings(preference);setSources(available);setLoaded(true);
@@ -90,14 +98,22 @@ export function UpdatePanel({desktop,visible,onDownloaded,onOpenChangelog,embedd
     <div className="sf-settings-line"><label htmlFor="update-source">安装包下载源</label>
       <select id="update-source" value={settings.source} disabled={!desktop||busy||!loaded}
         onChange={e=>void save({...settings,source:e.target.value as UpdateSettings["source"]})}>
-        <option value="auto">自动（公共代理优先，GitHub 兜底）</option>
+        <option value="auto">自动（加速优先，GitHub 兜底）</option>
         <option value="github">GitHub 官方源</option>
-        <option value="proxy" disabled={!sources.proxy}>国内公共 GitHub 代理</option>
+        <option value="proxy" disabled={!sources.proxy}>仅使用 GitHub 加速线路</option>
+      </select></div>
+    <div className="sf-settings-line"><label htmlFor="update-mirror">加速线路</label>
+      <select id="update-mirror" value={settings.mirror} disabled={!desktop||busy||!loaded||settings.source==="github"}
+        onChange={e=>void save({...settings,mirror:e.target.value as UpdateSettings["mirror"]})}>
+        <option value="auto">自动选择（按顺序回退）</option>
+        {(sources.mirrors??["gh-proxy.org","v4.gh-proxy.org","v6.gh-proxy.org","gh-proxy.com","ghfast.top"]).map(mirror=>
+          <option key={mirror} value={mirror}>{mirrorLabels[mirror]??mirror}</option>)}
       </select></div>
     <div className="sf-settings-line"><label htmlFor="update-fallback">故障切换</label>
       <label className="sf-inline-check"><input id="update-fallback" type="checkbox" checked={settings.fallback}
         disabled={!desktop||busy||!loaded}
-        onChange={e=>void save({...settings,fallback:e.target.checked})}/>下载失败时自动尝试另一下载源</label></div>
+        onChange={e=>void save({...settings,fallback:e.target.checked})}/>加速线路失败时自动尝试下一线路</label></div>
+    <p className="muted">检查更新会优先使用可用的 GitHub API 加速线路；加速服务只转发公开元数据与安装包，SHA-256 校验仍以 GitHub 发布信息为准。</p>
     <div className="actions">
       <button className="secondary" disabled={!desktop||busy} onClick={()=>void perform(async()=>{
         const version=current||await getVersion();setCurrent(version);
@@ -119,7 +135,7 @@ export function UpdatePanel({desktop,visible,onDownloaded,onOpenChangelog,embedd
       <a href={OFFICIAL_RELEASES_URL} target="_blank" rel="noopener noreferrer" onClick={event=>void openLatestRelease(event,setMessage)}>GitHub 最新版</a>
       <a href={OFFICIAL_RELEASES_URL} target="_blank" rel="noopener noreferrer" onClick={event=>void openOfficialReleases(event,setMessage)}>全部历史版本</a>
     </div>
-    {release&&<div><strong>{release.version}</strong><p style={{whiteSpace:"pre-wrap"}}>{release.notes}</p></div>}
+    {release&&<div><strong>{release.version}</strong>{release.route&&<p className="muted">检查线路：{release.route}</p>}<p style={{whiteSpace:"pre-wrap"}}>{release.notes}</p></div>}
     {downloaded&&<p>{downloaded} · 关闭prismxxt 后运行安装包</p>}
   </section>;
 }

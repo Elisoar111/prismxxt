@@ -57,7 +57,7 @@ pub(crate) async fn studyflow_official_login_open(caller: WebviewWindow) -> Resu
     let label = format!("xuexitong-official-{}", state.next.fetch_add(1, Ordering::Relaxed));
     let url = Url::parse(LOGIN_URL).map_err(|_| WINDOW_ERROR)?;
     let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
-        .title("prismxxt · 某平台官方登录")
+        .title("prismxxt · 学习通官方登录")
         .inner_size(980.0, 690.0).min_inner_size(540.0, 500.0)
         .center().skip_taskbar(true).incognito(true).devtools(false)
         .disable_drag_drop_handler()

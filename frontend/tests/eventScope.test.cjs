@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const load=require('./helpers/load.cjs');
 test('course history excludes other courses, other platforms and unscoped legacy events',()=>{
  const {courseEvents}=load('activity.ts');
- const events=[{id:'a',platform:'某平台',courseId:'A'},{id:'b',platform:'某平台',courseId:'B'},{id:'old',platform:'某平台'},{id:'other',platform:'知到',courseId:'A'}];
+ const events=[{id:'a',platform:'学习通',courseId:'A'},{id:'b',platform:'学习通',courseId:'B'},{id:'old',platform:'学习通'},{id:'other',platform:'知到',courseId:'A'}];
  assert.deepEqual(courseEvents(events,'xuexitong','A').map(e=>e.id),['a']);
  assert.deepEqual(courseEvents(events,'xuexitong','B').map(e=>e.id),['b']);
 });

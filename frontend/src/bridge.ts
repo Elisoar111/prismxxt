@@ -87,8 +87,9 @@ export type HeartbeatStartResult={
   task_count:number;chapter_count:number;speed:number;jobs:number;instant_complete:boolean;
 };
 export type XuexitongTaskItem = {id:string;type:string;title:string;chapter_id:string;completed:boolean|null};
-export type UpdateSettings = {channel:"stable"|"beta"; mode:"notify"|"download"; source:"auto"|"github"|"proxy"; fallback:boolean};
-export type AvailableUpdate = {version:string;notes:string;downloadable:boolean};
+export type UpdateMirror="auto"|"gh-proxy.org"|"v4.gh-proxy.org"|"v6.gh-proxy.org"|"gh-proxy.com"|"ghfast.top";
+export type UpdateSettings = {channel:"stable"|"beta"; mode:"notify"|"download"; source:"auto"|"github"|"proxy"; mirror:UpdateMirror; fallback:boolean};
+export type AvailableUpdate = {version:string;notes:string;downloadable:boolean;route?:string};
 export type ReleaseChangelogEntry = {version:string;title:string;notes:string;published_at:string};
 export type ZhidaoDocument = {id:string;title:string;content:string};
 export type BridgeResponse<T> =
@@ -209,7 +210,7 @@ export async function fetchPlatformStatuses(transport: PrismxxtTransport): Promi
     });
   }
   if (result.size !== 1) throw new Error("INVALID_IPC_RESPONSE");
-  // prismxxt 只支持某平台：平台状态中缺某平台视为 IPC 协议异常。
+  // prismxxt 只支持学习通：平台状态中缺学习通视为 IPC 协议异常。
   return ["xuexitong"].map(p => result.get(p as Platform)!);
 }
 
@@ -295,28 +296,28 @@ export function friendlyBridgeError(value: unknown): string {
     case "BROWSER_NOT_INSTALLED": return "未找到可用于登录的 Edge 或 Chrome，请安装后重试。";
     case "BROWSER_LAUNCH_FAILED": return "无法启动后台登录，请重试或改用导入 Cookie。";
     case "XUEXITONG_LOGIN_BUSY": return "已有一次登录正在进行，请等它结束后再试。";
-    case "XUEXITONG_LOGIN_CAPTCHA_REQUIRED": return "某平台要求额外验证，请改用某平台 App 扫码登录。";
-    case "XUEXITONG_LOGIN_REJECTED": return "某平台拒绝了这次登录，请核对手机号和密码。";
-    case "XUEXITONG_LOGIN_PAGE_UNAVAILABLE": return "打不开某平台登录页，请检查网络后重试。";
-    case "XUEXITONG_LOGIN_FORM_UNAVAILABLE": return "某平台登录页结构发生变化，暂时无法自动填写。";
+    case "XUEXITONG_LOGIN_CAPTCHA_REQUIRED": return "学习通要求额外验证，请改用学习通 App 扫码登录。";
+    case "XUEXITONG_LOGIN_REJECTED": return "学习通拒绝了这次登录，请核对手机号和密码。";
+    case "XUEXITONG_LOGIN_PAGE_UNAVAILABLE": return "打不开学习通登录页，请检查网络后重试。";
+    case "XUEXITONG_LOGIN_FORM_UNAVAILABLE": return "学习通登录页结构发生变化，暂时无法自动填写。";
     case "XUEXITONG_LOGIN_INPUT_REJECTED": return "登录页没有接受填入的账号或密码，请稍后重试或改用粘贴 Cookie。";
-    case "XUEXITONG_LOGIN_NO_SESSION": return "登录流程结束了，但没有取得某平台会话，请重试。";
+    case "XUEXITONG_LOGIN_NO_SESSION": return "登录流程结束了，但没有取得学习通会话，请重试。";
     case "XUEXITONG_LOGIN_FAILED": return "登录过程出现未预期的错误，请重试或改用粘贴 Cookie。";
     case "INVALID_XUEXITONG_LOGIN": return "手机号须为 5 至 64 个字符、密码 1 至 128 个字符，且不能含换行。";
     case "XUEXITONG_AUTOMATION_RUNNING": return "已有浏览器自动化任务在运行或暂停，请先在所属课程停止该任务。";
     case "XUEXITONG_AUTOMATION_NOT_RUNNING": return "当前没有可控制的浏览器自动化任务，请刷新状态。";
     case "XUEXITONG_AUTOMATION_UNAVAILABLE":
     case "XUEXITONG_AUTOMATION_FAILED": return "浏览器自动化未能运行，请查看运行状态和日志。";
-    case "XUEXITONG_NO_COURSE": return "请先选择有效的某平台课程，再开始浏览器自动化。";
-    case "XUEXITONG_NOT_LOGGED_IN": return "自动化浏览器尚未登录某平台。请确认prismxxt 内已登录，再打开对应课程。";
+    case "XUEXITONG_NO_COURSE": return "请先选择有效的学习通课程，再开始浏览器自动化。";
+    case "XUEXITONG_NOT_LOGGED_IN": return "自动化浏览器尚未登录学习通。请确认prismxxt 内已登录，再打开对应课程。";
     case "BROWSER_UNAVAILABLE":
-    case "XUEXITONG_BROWSER_UNAVAILABLE": return "未连接到prismxxt 打开的某平台页面。请在「浏览器自动化」中打开课程页，等页面显示后再重试。";
+    case "XUEXITONG_BROWSER_UNAVAILABLE": return "未连接到prismxxt 打开的学习通页面。请在「浏览器自动化」中打开课程页，等页面显示后再重试。";
     case "XUEXITONG_BROWSER_LAUNCH_FAILED": return "自动化浏览器启动失败，请检查 Edge 或 Chrome 是否可用。";
     case "BROWSER_TIMEOUT":
     case "XUEXITONG_BROWSER_TIMEOUT": return "浏览器响应超时，请重试。";
     case "BROWSER_CALL_FAILED":
     case "XUEXITONG_BROWSER_CALL_FAILED": return "浏览器调试接口调用失败，请重启浏览器后重试。";
-    case "XUEXITONG_QUIZ_PAGE_UNAVAILABLE": return "没有检测到已打开的某平台页面。请先在prismxxt 里打开课程并进入要做的那一页，再点这个按钮。";
+    case "XUEXITONG_QUIZ_PAGE_UNAVAILABLE": return "没有检测到已打开的学习通页面。请先在prismxxt 里打开课程并进入要做的那一页，再点这个按钮。";
     case "XUEXITONG_QUIZ_UNAVAILABLE": return "答题过程中浏览器没有响应，请确认浏览器窗口还在、页面没有关闭后重试。";
     case "XUEXITONG_AI_KEY_REQUIRED": return "当前 AI 提供商缺少 API 密钥，请在「设置 → AI 答题」里补填后重试。";
     case "XUEXITONG_AI_DISABLED": return "还没有配置 AI 通道。请到「设置 → AI 答题」粘贴 API Key 并启用后再试。";
@@ -401,12 +402,12 @@ export function friendlyBridgeError(value: unknown): string {
     case "UCAMPUS_SENDER_UNAVAILABLE": return "虚构心跳发送器未就绪，请重新配置会话。";
     case "UCAMPUS_RUN_FAILED": return "本机任务运行异常，已隐藏可能包含会话信息的错误详情。";
     case "UCAMPUS_CLEANUP_FAILED": return "任务结束时关闭通信连接失败，未将其视为平台完成证明。";
-    case "XUEXITONG_TASK_STOP_TIMEOUT": return "某平台任务尚未安全停止，请稍后重试退出或切换账号。";
-    case "INVALID_XUEXITONG_SETTINGS": return "某平台参数超出允许范围，原设置未修改。";
-    case "XUEXITONG_SETTINGS_UNAVAILABLE": return "某平台本机设置保存失败，请检查本地文件权限。";
+    case "XUEXITONG_TASK_STOP_TIMEOUT": return "学习通任务尚未安全停止，请稍后重试退出或切换账号。";
+    case "INVALID_XUEXITONG_SETTINGS": return "学习通参数超出允许范围，原设置未修改。";
+    case "XUEXITONG_SETTINGS_UNAVAILABLE": return "学习通本机设置保存失败，请检查本地文件权限。";
     case "XUEXITONG_CACHE_UNAVAILABLE": return "临时题目缓存读取或清理失败，请检查安装目录权限。";
-    case "INVALID_XUEXITONG_COOKIE": return "某平台登录会话格式不正确，请确认包含有效的 _uid/UID。";
-    case "XUEXITONG_CREDENTIAL_STORAGE_FAILED": return "某平台本机加密会话无法读取或保存，请检查用户目录权限。";
+    case "INVALID_XUEXITONG_COOKIE": return "学习通登录会话格式不正确，请确认包含有效的 _uid/UID。";
+    case "XUEXITONG_CREDENTIAL_STORAGE_FAILED": return "学习通本机加密会话无法读取或保存，请检查用户目录权限。";
     case "INVALID_IPC_RESPONSE": return "本机数据响应不符合协议，课程未加载。";
     case "PLATFORM_NOT_READY": return "真实平台课程读取失败；请检查账号、网络和原版运行时。";
     case "CREDENTIAL_STORAGE_FAILED": return "本机加密登录凭据无法读取或保存，请检查用户目录权限。";
@@ -454,7 +455,7 @@ export function friendlyBridgeError(value: unknown): string {
     case "XUEXITONG_TASK_ALREADY_RUNNING": return "已有心跳任务在运行，请先停止。";
     case "XUEXITONG_INVALID_PARAMETER": return "心跳参数无效，检查速度与并发范围。";
     case "XUEXITONG_INVALID_TARGET": return "任务点信息不完整，请重新读取章节任务。";
-    case "XUEXITONG_SESSION_MISSING": return "某平台会话未配置，请先登录。";
+    case "XUEXITONG_SESSION_MISSING": return "学习通会话未配置，请先登录。";
     case "XUEXITONG_TASK_NOT_RUNNING": return "当前没有运行中的心跳任务。";
   case "XUEXITONG_NO_ACTIVE_TASK": return "当前账号或课程下没有活动心跳任务，请先启动。";
     case "XUEXITONG_RUN_ID_REQUIRED": return "当前任务缺少运行 ID，请刷新课程状态后重试。";
@@ -510,7 +511,7 @@ export function questionBankQuery(
 }
 
 // ---------------------------------------------------------------------------
-// 某平台浏览器自动化
+// 学习通浏览器自动化
 //
 // 真正的浏览器驱动与页面操作由 Python 侧完成；前端只负责状态、控制与设置。
 // 所有响应字段都以 Python 侧返回结构为准，不在前端推测进度。

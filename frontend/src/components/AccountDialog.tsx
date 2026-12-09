@@ -83,7 +83,7 @@ export function AccountDialog({open,dark,desktop,account,onClose,onChanged,onEnt
                 :<ShieldCheck size={20}/>}
             </span>
             <div>
-              <strong id={titleId}>{name||"某平台账号"}</strong>
+              <strong id={titleId}>{name||"学习通账号"}</strong>
               <small>{connected?(account?.remembered?"已登录 · 本机记住账号":"已登录"):"未登录"}</small>
             </div>
           </div>

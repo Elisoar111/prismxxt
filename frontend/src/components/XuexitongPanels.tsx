@@ -33,12 +33,12 @@ const discardOfficialAttempt=(attemptId:string)=>{void xuexitongOfficialLoginCan
 function officialLoginError(error:unknown,fallback:string){
   const code=error instanceof Error?error.message:error;
   switch(code){
-    case "XUEXITONG_NATIVE_WINDOW_FAILED": return "无法打开某平台官方登录窗口。请检查 WebView2 是否可用，或导入 Cookie。";
+    case "XUEXITONG_NATIVE_WINDOW_FAILED": return "无法打开学习通官方登录窗口。请检查 WebView2 是否可用，或导入 Cookie。";
     case "XUEXITONG_NATIVE_ALREADY_OPEN": return "已有官方登录窗口。请在该窗口继续登录，或关闭后重试。";
-    case "XUEXITONG_NATIVE_COOKIES_UNAVAILABLE": return "某平台返回了登录页面，但未提供可同步的账号会话。请重新打开官方登录并试用扫码。";
-    case "XUEXITONG_NATIVE_VERIFY_FAILED": return "已收到某平台会话，但官方个人空间未能核实账号。请重新打开官方登录重试。";
+    case "XUEXITONG_NATIVE_COOKIES_UNAVAILABLE": return "学习通返回了登录页面，但未提供可同步的账号会话。请重新打开官方登录并试用扫码。";
+    case "XUEXITONG_NATIVE_VERIFY_FAILED": return "已收到学习通会话，但官方个人空间未能核实账号。请重新打开官方登录重试。";
     case "XUEXITONG_CREDENTIAL_STORAGE_FAILED": return "无法安全保存本机登录会话，请检查本机凭据存储后重试。";
-    case "XUEXITONG_TASK_STOP_TIMEOUT": return "某平台任务尚未停止，请等任务结束后重试。";
+    case "XUEXITONG_TASK_STOP_TIMEOUT": return "学习通任务尚未停止，请等任务结束后重试。";
     case "CONSENT_REQUIRED": return "请先阅读并同意使用条款。";
     default: return fallback;
   }
@@ -125,12 +125,12 @@ export function XuexitongOfficialLoginControls({desktop,login}:{
   const {view,start,cancel}=login;
   const waiting=view.phase==="pending"||view.phase==="opening";
   const message=!desktop?"请在prismxxt 桌面版登录。"
-    :view.phase==="opening"?"正在打开某平台官方登录窗口…"
+    :view.phase==="opening"?"正在打开学习通官方登录窗口…"
     :view.phase==="pending"?"请在官方窗口内完成登录，成功后会自动返回prismxxt。"
-    :view.phase==="confirmed"?"某平台登录成功。"
+    :view.phase==="confirmed"?"学习通登录成功。"
     :view.phase==="closed"?"本次登录已结束。可以重新打开官方登录窗口。"
     :view.phase==="error"?view.message
-    :"在prismxxt 内打开某平台官方页面，使用扫码或手机号登录。";
+    :"在prismxxt 内打开学习通官方页面，使用扫码或手机号登录。";
   return <div className="sf-official-login">
     <p className="sf-login-feedback" role="status">{message}</p>
     <div className="actions">
@@ -166,7 +166,7 @@ export function XuexitongCookieImport({desktop,onConnected,onBusyChange}:{
       else await request<{saved:boolean}>({operation:"xuexitong.session.configure",cookie:cookie.trim()});
       if(action.current!==token)return;
       setCookie("");
-      setMessage(clear?"已清除本机某平台会话。":"会话已保存，正在检查连接。");
+      setMessage(clear?"已清除本机学习通会话。":"会话已保存，正在检查连接。");
       callbacks.current.onConnected();
     }catch(error){
       if(action.current===token)setMessage(friendlyBridgeError(error));
@@ -181,9 +181,9 @@ export function XuexitongCookieImport({desktop,onConnected,onBusyChange}:{
   return <div className="sf-account-cookie">
     {!desktop&&<p className="sf-muted">请在prismxxt 桌面版导入 Cookie。</p>}
     <form className="sf-login-form" onSubmit={event=>{event.preventDefault();void saveSession();}}>
-      <label className="sf-login-field" htmlFor={formId+"-cookie"}><span>某平台 Cookie</span>
+      <label className="sf-login-field" htmlFor={formId+"-cookie"}><span>学习通 Cookie</span>
         <input id={formId+"-cookie"} type="password" autoComplete="off" spellCheck={false}
-          placeholder="粘贴本人有效的某平台 Cookie" value={cookie}
+          placeholder="粘贴本人有效的学习通 Cookie" value={cookie}
           onChange={event=>setCookie(event.target.value)} disabled={!desktop||busy}/>
       </label>
       <div className="actions">
@@ -222,9 +222,9 @@ export function XuexitongLoginPanel({desktop,onConnected}:{desktop:boolean;onCon
     login.stop();
     setMode(next);
   };
-  return <div className="sf-platform-settings-view" aria-label="某平台账号与连接">
+  return <div className="sf-platform-settings-view" aria-label="学习通账号与连接">
     <p className="sf-muted" role="status">
-      {desktop&&account?.connected?"已连接某平台。":"未连接某平台。"}{desktop&&account?.remembered?" 本机已记住账号。":""}
+      {desktop&&account?.connected?"已连接学习通。":"未连接学习通。"}{desktop&&account?.remembered?" 本机已记住账号。":""}
     </p>
     {desktop&&accountError&&<p className="sf-muted">{accountError}</p>}
     <div className="sf-login-tabs" role="group" aria-label="登录方式">
@@ -273,7 +273,7 @@ export function XuexitongSettingsPanel({desktop,onDraftChange}:{
     }catch(error){setNotice(friendlyBridgeError(error));}
     finally{setBusy(false);}
   };
-  return <section className="sf-platform-settings-view" aria-label="某平台参数预设">
+  return <section className="sf-platform-settings-view" aria-label="学习通参数预设">
     <p className="sf-muted">保存本机任务参数预设；课程工作台启动任务时也会同步保存速度与并发。</p>
     <div className="sf-settings-line">
       <label htmlFor="xxt-speed">播放速度预设</label>
@@ -416,7 +416,7 @@ export function XuexitongCourseDetailPanel({course,desktop}:{
     setLoading(true);setExpanded(null);setTasks([]);setTaskError("");
     setChapterError("");taskCache.current.clear();setRevision(value=>value+1);
   };
-  return <section aria-label="某平台章节与任务点" className="sf-xxt-catalog">
+  return <section aria-label="学习通章节与任务点" className="sf-xxt-catalog">
     <div className="sf-xxt-heading">
       <div className="sf-xxt-heading-copy">
         <h3>章节与任务点</h3>
@@ -440,7 +440,7 @@ export function XuexitongCourseDetailPanel({course,desktop}:{
       <strong>{pending.source==="course_counter"?`平台剩余 ${pending.pending} 个任务点`:
         pending.pending>0?`已确认至少 ${pending.pending} 个未完成任务点`:"剩余任务点总数未知"}</strong>
       <p className="sf-muted">
-        {pending.source==="course_counter"?"来源：某平台课程统计":<>
+        {pending.source==="course_counter"?"来源：学习通课程统计":<>
           已检查 {pending.checked_chapters} / {pending.pending_chapters} 个可读取的待学习章节
           {pending.errors>0?` · ${pending.errors} 个章节读取失败`:""}
           {pending.pending>0?" · 课程总数待核实":""}
@@ -571,7 +571,7 @@ export function XuexitongCourseDetailPanel({course,desktop}:{
             </Fragment>;
           })}
         </div>
-        <details className="sf-technical-note"><summary>数据口径</summary><p className="sf-muted sf-xxt-evidence-note">章节与任务状态来自某平台页面返回的标记，不等于官方课程总进度。</p></details>
+        <details className="sf-technical-note"><summary>数据口径</summary><p className="sf-muted sf-xxt-evidence-note">章节与任务状态来自学习通页面返回的标记，不等于官方课程总进度。</p></details>
       </>}
   </section>;
 }

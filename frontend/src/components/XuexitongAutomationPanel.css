@@ -1,4 +1,4 @@
-/* 某平台浏览器自动化面板：作用域限定在面板内部，避免影响其他区域。 */
+/* 学习通浏览器自动化面板：作用域限定在面板内部，避免影响其他区域。 */
 .sf-shell .sf-xxt-auto{width:100%;min-width:0;display:flex;flex-direction:column;gap:12px;margin:0}
 .sf-shell .sf-xxt-auto-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;min-width:0}
 .sf-shell .sf-xxt-auto-heading>div{min-width:0}

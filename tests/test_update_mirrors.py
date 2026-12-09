@@ -35,12 +35,15 @@ class Response:
 
 GITHUB = "https://github.com/Elisoar111/prismxxt/releases/download/v0.2.0/prismxxt_0.2.0_x64-setup.exe"
 P1 = "https://gh-proxy.org/" + GITHUB
-P2 = "https://ghfast.top/" + GITHUB
+P2 = "https://v4.gh-proxy.org/" + GITHUB
+P3 = "https://v6.gh-proxy.org/" + GITHUB
+P4 = "https://gh-proxy.com/" + GITHUB
+P5 = "https://ghfast.top/" + GITHUB
 
 
 def test_public_proxies_only_accept_official_release_assets():
     assert update_sources.proxy_url(GITHUB, "gh-proxy.org") == P1
-    assert update_sources.proxy_url(GITHUB, "ghfast.top") == P2
+    assert update_sources.proxy_url(GITHUB, "ghfast.top") == P5
     assert not update_sources.trusted_release_url(GITHUB + "?token=secret")
     for bad in (
         "https://evil.example.org/setup.exe",
@@ -52,9 +55,17 @@ def test_public_proxies_only_accept_official_release_assets():
             update_sources.proxy_url(bad, "ghfast.top")
     with pytest.raises(ValueError):
         update_sources.proxy_url(GITHUB, "untrusted.example.org")
-    assert update_sources.source_order("auto", True) == ["gh-proxy.org", "ghfast.top", "github"]
-    assert update_sources.source_order("proxy", False) == ["gh-proxy.org", "ghfast.top"]
+    assert update_sources.source_order("auto", True) == [
+        "gh-proxy.org", "v4.gh-proxy.org", "v6.gh-proxy.org", "gh-proxy.com", "ghfast.top", "github"]
+    assert update_sources.source_order("proxy", False) == [
+        "gh-proxy.org", "v4.gh-proxy.org", "v6.gh-proxy.org", "gh-proxy.com", "ghfast.top"]
     assert update_sources.source_order("github", False) == ["github"]
+    assert update_sources.source_order("auto", True, "v6.gh-proxy.org")[:2] == [
+        "v6.gh-proxy.org", "gh-proxy.org"]
+    assert update_sources.api_endpoints("auto", True)[0] == (
+        "https://gh-proxy.com/https://api.github.com")
+    assert update_sources.api_endpoints("auto", True)[-1] == "https://api.github.com"
+    assert update_sources.api_endpoints("github", True) == ["https://api.github.com"]
 
 
 def test_old_settings_migrate_and_invalid_proxy_choices_rejected(monkeypatch, tmp_path):
@@ -63,16 +74,22 @@ def test_old_settings_migrate_and_invalid_proxy_choices_rejected(monkeypatch, tm
     root.mkdir(parents=True)
     (root / "preferences.json").write_text('{"channel":"stable","mode":"notify"}')
     assert update_manager.preferences() == {
-        "channel": "stable", "mode": "notify", "source": "auto", "fallback": True}
+        "channel": "stable", "mode": "notify", "source": "auto", "mirror": "auto", "fallback": True}
     (root / "preferences.json").write_text(
         '{"channel":"stable","mode":"notify","source":"sourceforge","fallback":true}')
     assert update_manager.preferences()["source"] == "auto"
     saved = update_manager.save_preferences({
-        "channel": "stable", "mode": "notify", "source": "proxy", "fallback": False})
+        "channel": "stable", "mode": "notify", "source": "proxy",
+        "mirror": "gh-proxy.org", "fallback": False})
     assert saved["source"] == "proxy"
+    assert saved["mirror"] == "gh-proxy.org"
     with pytest.raises(ValueError):
         update_manager.save_preferences({
             "channel": "stable", "mode": "notify", "source": "proxy", "fallback": "false"})
+    with pytest.raises(ValueError):
+        update_manager.save_preferences({
+            "channel": "stable", "mode": "notify", "source": "proxy",
+            "mirror": "untrusted.example.org", "fallback": False})
 
 
 def test_proxy_rotation_and_official_fallback_share_github_digest(monkeypatch, tmp_path):
@@ -98,7 +115,7 @@ def test_proxy_rotation_and_official_fallback_share_github_digest(monkeypatch, t
     monkeypatch.setattr(updater, "verified_download", download)
     result = update_manager.download("0.1.0", "v0.2.0")
     assert result["source"] == "github"
-    assert seen == [P1, P2, GITHUB]
+    assert seen == [P1, P2, P3, P4, P5, GITHUB]
     assert result["sha256"] == digest
 
 
@@ -117,9 +134,9 @@ def test_proxy_checksum_failure_never_publishes(monkeypatch, tmp_path):
     checksum = "a" * 64
     partial = target.with_name(target.name + "." + checksum[:16] + ".part")
     monkeypatch.setattr(updater, "urlopen",
-                        lambda *_args, **_kwargs: Response(b"<html>error page</html>", P2))
+                        lambda *_args, **_kwargs: Response(b"<html>error page</html>", P5))
     with pytest.raises(updater.UpdateError) as caught:
-        updater.verified_download(P2, checksum, target, mirror_host="ghfast.top")
+        updater.verified_download(P5, checksum, target, mirror_host="ghfast.top")
     assert caught.value.code == "UPDATE_CHECKSUM_FAILED"
     assert not target.exists()
     assert not partial.exists()

@@ -15,7 +15,7 @@ test("updater keeps verified downloaded installer visible on check failure", () 
 });
 
 test("new installations use beta channel while published builds are candidates", () => {
-  assert.ok(code.includes('useState<UpdateSettings>({channel:"beta",mode:"download",source:"auto",fallback:true})'));
+  assert.ok(code.includes('useState<UpdateSettings>({channel:"beta",mode:"download",source:"auto",mirror:"auto",fallback:true})'));
 });
 
 test("settings and new-version dialog both open official releases in the system browser",()=>{
@@ -38,6 +38,7 @@ test("settings and new-version dialog both open official releases in the system 
 test("mirror controls expose only packaged sources and safe failover",()=>{
   assert.ok(code.includes('operation:"updates.sources"'));
   assert.ok(code.includes('id="update-source"'));
+  assert.ok(code.includes('id="update-mirror"'));
   assert.ok(code.includes('id="update-fallback"'));
-  assert.ok(code.includes('<option value="proxy" disabled={!sources.proxy}>国内公共 GitHub 代理</option>'));
+  assert.ok(code.includes('<option value="proxy" disabled={!sources.proxy}>仅使用 GitHub 加速线路</option>'));
 });

@@ -1,7 +1,7 @@
 import {useEffect,useId,useMemo,useRef,useState,type KeyboardEvent,type MouseEvent,type ReactNode} from "react";
 import {getVersion} from "@tauri-apps/api/app";
 import {invoke} from "@tauri-apps/api/core";
-import {ArrowLeft,BookOpen,CheckCircle2,ChevronLeft,ChevronRight,ExternalLink,FileCode2,FileText,Info,Layers3,Scale,Search,ShieldCheck} from "lucide-react";
+import {ArrowLeft,BookOpen,Check,CheckCircle2,ChevronLeft,ChevronRight,Copy,ExternalLink,FileCode2,FileText,Info,Layers3,Scale,Search,ShieldCheck} from "lucide-react";
 import {friendlyBridgeError,type ZhidaoDocument} from "../bridge";
 import {findLegalMatches,LEGAL_SEARCH_MAX_HIGHLIGHTS} from "./legalDocumentSearch";
 import "./aboutOpenSource.css";
@@ -18,7 +18,7 @@ const sourceLinks:Readonly<Record<SourceKind,string>>={
 };
 const licenses=[
   {id:"license" as const,title:"GNU GPL v3 开源许可",detail:"完整许可证正文",icon:Scale},
-  {id:"source" as const,title:"原版源码与来源",detail:"知到、雨课堂、某平台及许可来源登记",icon:FileCode2},
+  {id:"source" as const,title:"原版源码与来源",detail:"知到、雨课堂、学习通及许可来源登记",icon:FileCode2},
   {id:"terms" as const,title:"使用条款与第三方声明",detail:"产品与平台之间的关系",icon:FileText},
   {id:"privacy" as const,title:"隐私政策与数据说明",detail:"本机数据和凭据的处理方式",icon:ShieldCheck},
 ];
@@ -26,7 +26,12 @@ const upstream=[
   {kind:"repository" as const,title:"prismxxt 源码",detail:"应用、前端与构建代码",note:"项目主仓库"},
   {kind:"zhs" as const,title:"ZHS",detail:"知到原版 Python 项目",note:"上游 · GPL-3.0"},
   {kind:"yuketang" as const,title:"雨课堂原版项目",detail:"07xh/yuketang-heartbeat · 原版任务与配置来源",note:"原版源码"},
-  {kind:"chaoxing" as const,title:"Samueli924/chaoxing",detail:"某平台实现的源码来源记录",note:"上游 · GPL v3"},
+  {kind:"chaoxing" as const,title:"Samueli924/chaoxing",detail:"学习通实现的源码来源记录",note:"上游 · GPL v3"},
+];
+const cloneMirrors=[
+  {label:"主站",tone:"primary",url:"https://gh-proxy.org/https://github.com/Elisoar111/prismxxt.git",note:"全球加速 · 默认线路"},
+  {label:"v4",tone:"",url:"https://v4.gh-proxy.org/https://github.com/Elisoar111/prismxxt.git",note:"优先 IPv4 网络"},
+  {label:"v6",tone:"",url:"https://v6.gh-proxy.org/https://github.com/Elisoar111/prismxxt.git",note:"优先 IPv6 网络"},
 ];
 
 /** Product-level About & Open Source workspace, independent of Zhidao account tools. */
@@ -41,6 +46,7 @@ export function AboutOpenSourcePanel({desktop}:{
   const [linkError,setLinkError]=useState("");
   const [documentQuery,setDocumentQuery]=useState("");
   const [activeMatch,setActiveMatch]=useState(0);
+  const [copiedMirror,setCopiedMirror]=useState("");
   const searchId=useId(),overviewTabId=useId(),sourceTabId=useId(),overviewPanelId=useId(),sourcePanelId=useId();
   const tabRefs=useRef<Array<HTMLButtonElement|null>>([]);
   const requestRevision=useRef(0);
@@ -122,6 +128,31 @@ export function AboutOpenSourcePanel({desktop}:{
       if(revision===requestRevision.current)setError(friendlyBridgeError(cause));
     }finally{
       if(revision===requestRevision.current)setReading(null);
+    }
+  }
+  async function copyClone(url:string,label:string){
+    try{
+      await navigator.clipboard.writeText("git clone "+url);
+      setCopiedMirror(label);
+      window.setTimeout(()=>setCopiedMirror(current=>current===label?"":current),1600);
+    }catch{
+      try{
+        const area=document.createElement("textarea");
+        area.value="git clone "+url;
+        area.setAttribute("readonly","");
+        area.style.position="fixed";
+        area.style.opacity="0";
+        document.body.appendChild(area);
+        area.select();
+        const copied=document.execCommand("copy");
+        area.remove();
+        if(copied){
+          setCopiedMirror(label);
+          window.setTimeout(()=>setCopiedMirror(current=>current===label?"":current),1600);
+          return;
+        }
+      }catch{/* Fall through to the visible error. */}
+      setLinkError("无法访问剪贴板，请手动选择并复制克隆地址。");
     }
   }
   function closeDocument(){
@@ -230,6 +261,21 @@ export function AboutOpenSourcePanel({desktop}:{
               onClick={event=>openExternal(event,"releases")}>
               <CheckCircle2 size={18}/><span><strong>发行版本</strong><small>安装包与更新说明</small></span><ExternalLink size={15}/>
             </a>
+          </div>
+          <div className="sf-about-mirrors">
+            <div className="sf-about-mirrors-head">
+              <strong>GitHub 加速</strong><small>网络受限时可使用以下克隆地址，内容与原仓库一致。</small>
+            </div>
+            {cloneMirrors.map(item=><div className="sf-about-mirror" key={item.label}>
+              <span className={item.tone==="primary"?"sf-about-mirror-tag active":"sf-about-mirror-tag"}>{item.label}</span>
+              <code>{item.url}</code>
+              <small>{item.note}</small>
+              <button type="button" onClick={()=>void copyClone(item.url,item.label)}
+                aria-label={`复制 ${item.label} 加速克隆指令`}>
+                {copiedMirror===item.label?<Check size={14}/>:<Copy size={14}/>}
+                {copiedMirror===item.label?"已复制":"复制"}
+              </button>
+            </div>)}
           </div>
         </section>
         <p className="sf-about-disclaimer">独立第三方项目，不代表相关教学平台官方。开源项目来源和许可证详见「开源与许可」。</p>

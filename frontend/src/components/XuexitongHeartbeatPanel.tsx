@@ -212,7 +212,7 @@ export function XuexitongHeartbeatPanel({course,desktop}:{
     !currentStatus?(desktop?"正在读取本机任务记录…":"请在桌面端查看本机任务记录。"):
     "暂无任务记录。开始刷课后，章节进度会显示在这里。";
 
-  return <section className="sf-platform-settings-view sf-xxt-runtime" aria-label="某平台任务概览">
+  return <section className="sf-platform-settings-view sf-xxt-runtime" aria-label="学习通任务概览">
     <section className="sf-xxt-command" aria-label="本地任务运行">
       <div className="sf-xxt-command-head">
         <div className="sf-xxt-run-identity">
@@ -284,9 +284,9 @@ export function XuexitongHeartbeatPanel({course,desktop}:{
           disabled={busy||!desktop} onClick={()=>void refresh()}>刷新</button>
       </div>
       {tasks.length===0?<div className="sf-xxt-empty" role="status">{emptyMessage}</div>:
-      <div className="sf-xxt-table-scroll" role="region" aria-label="某平台任务状态表" tabIndex={0}>
+      <div className="sf-xxt-table-scroll" role="region" aria-label="学习通任务状态表" tabIndex={0}>
       <table className="sf-task-table" aria-label="心跳任务状态">
-        <thead><tr><th>任务与章节</th><th>运行状态</th><th>本地计时（非平台进度）</th><th>某平台返回状态</th></tr></thead>
+        <thead><tr><th>任务与章节</th><th>运行状态</th><th>本地计时（非平台进度）</th><th>学习通返回状态</th></tr></thead>
         <tbody>
           {tasks.map(task=>{
             const percent=localPercent(task);

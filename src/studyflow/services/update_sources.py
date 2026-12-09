@@ -8,7 +8,11 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
-PROXIES = ("gh-proxy.org", "ghfast.top")
+PROXIES = ("gh-proxy.org", "v4.gh-proxy.org", "v6.gh-proxy.org", "gh-proxy.com", "ghfast.top")
+# Only gh-proxy.com currently forwards api.github.com. The other public
+# mirrors are limited to github.com release assets and redirects.
+API_PROXIES = ("gh-proxy.com",)
+API_ORIGIN = "https://api.github.com"
 RELEASE_PREFIX = "/Elisoar111/prismxxt/releases/download/"
 TAG_PATTERN = re.compile(r"v?\d+(?:\.\d+){1,3}(?:-[A-Za-z0-9.-]+)?")
 ASSET_PATTERN = re.compile(r"[A-Za-z0-9._-]+")
@@ -33,12 +37,38 @@ def proxy_url(url: str, domain: str) -> str:
     return "https://" + domain + "/" + url
 
 
-def source_order(choice: str, fallback: bool) -> list[str]:
+def ordered_proxies(mirror: str = "auto") -> list[str]:
+    if mirror == "auto":
+        return list(PROXIES)
+    if mirror not in PROXIES:
+        raise ValueError("INVALID_UPDATE_SETTINGS")
+    return [mirror, *(proxy for proxy in PROXIES if proxy != mirror)]
+
+
+def source_order(choice: str, fallback: bool, mirror: str = "auto") -> list[str]:
     """Source labels are fixed; changing the order never changes the SHA-256."""
     if choice not in ("auto", "github", "proxy") or type(fallback) is not bool:
         raise ValueError("INVALID_UPDATE_SETTINGS")
+    proxies = ordered_proxies(mirror)
     if choice == "github":
-        return ["github", *PROXIES] if fallback else ["github"]
+        return ["github", *proxies] if fallback else ["github"]
     if choice == "proxy":
-        return [*PROXIES, "github"] if fallback else list(PROXIES)
-    return [*PROXIES, "github"] if fallback else [PROXIES[0]]
+        return [*proxies, "github"] if fallback else proxies
+    return [*proxies, "github"] if fallback else proxies[:1]
+
+
+def api_endpoints(choice: str, fallback: bool, mirror: str = "auto") -> list[str]:
+    """Release-API bases for update checks; only API-capable proxies are used."""
+    if choice not in ("auto", "github", "proxy") or type(fallback) is not bool:
+        raise ValueError("INVALID_UPDATE_SETTINGS")
+    ordered_proxies(mirror)
+    if choice == "github":
+        return [API_ORIGIN]
+    preferred = [proxy for proxy in API_PROXIES if proxy == mirror]
+    endpoints = [
+        "https://" + proxy + "/" + API_ORIGIN
+        for proxy in (preferred or list(API_PROXIES))
+    ]
+    if fallback:
+        endpoints.append(API_ORIGIN)
+    return endpoints

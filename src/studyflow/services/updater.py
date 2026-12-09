@@ -52,24 +52,48 @@ def is_newer(candidate: str, current: str) -> bool:
     return prerelease(pre_a) > prerelease(pre_b)
 
 
-def release_info(current_version: str, channel: str = "stable", timeout: int = 10) -> dict | None:
+def _endpoint_host(url: str) -> str:
+    from urllib.parse import urlsplit
+    return urlsplit(url).hostname or ""
+
+
+def release_info(current_version: str, channel: str = "stable", timeout: int = 8,
+                 endpoints: list[str] | None = None) -> dict | None:
     """Returns a newer release's metadata, or None. Never downloads or runs binaries."""
     if channel not in ("stable", "beta"):
         raise ValueError("Unsupported update channel")
-    url = API + ("/latest" if channel == "stable" else "?per_page=100")
-    req = Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "StudyFlow-Updater"})
-    try:
-        with urlopen(req, timeout=timeout) as response:
-            data = json.load(response)
-    except HTTPError as exc:
-        if exc.code == 404:
-            return None
-        code = "UPDATE_RATE_LIMITED" if _http_rate_limited(exc) else "UPDATE_NETWORK_FAILED"
-        raise UpdateError(code, "GitHub release lookup failed") from exc
-    except (URLError, TimeoutError, OSError) as exc:
-        raise UpdateError("UPDATE_NETWORK_FAILED", "GitHub release lookup failed") from exc
-    except (json.JSONDecodeError, UnicodeError) as exc:
-        raise UpdateError("UPDATE_RELEASE_INVALID", "Invalid release metadata") from exc
+    suffix = "/latest" if channel == "stable" else "?per_page=100"
+    bases = list(endpoints) if endpoints else [API]
+    data = None
+    route = ""
+    failure: UpdateError | None = None
+    for base in bases:
+        url = base.rstrip("/") + suffix
+        req = Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "StudyFlow-Updater"})
+        try:
+            with urlopen(req, timeout=timeout) as response:
+                data = json.load(response)
+            route = _endpoint_host(base)
+            break
+        except HTTPError as exc:
+            if exc.code == 404 and base.rstrip("/") == API:
+                return None
+            if failure is None:
+                code = "UPDATE_RATE_LIMITED" if _http_rate_limited(exc) else "UPDATE_NETWORK_FAILED"
+                failure = UpdateError(code, "GitHub release lookup failed")
+            continue
+        except (URLError, TimeoutError, OSError) as exc:
+            if failure is None:
+                failure = UpdateError("UPDATE_NETWORK_FAILED", "GitHub release lookup failed")
+            continue
+        except (json.JSONDecodeError, UnicodeError) as exc:
+            if failure is None:
+                failure = UpdateError("UPDATE_RELEASE_INVALID", "Invalid release metadata")
+            continue
+    if data is None:
+        if failure is not None:
+            raise failure
+        return None
     releases = [data] if isinstance(data, dict) else data
     if not isinstance(releases, list) or any(not isinstance(row, dict) for row in releases):
         raise UpdateError("UPDATE_RELEASE_INVALID", "Invalid release metadata")
@@ -84,7 +108,8 @@ def release_info(current_version: str, channel: str = "stable", timeout: int = 1
             continue
         if newer and (best is None or is_newer(tag, best["version"])):
             best = {"version": tag, "notes": release.get("body") or "",
-                    "assets": release.get("assets") or [], "page": release.get("html_url")}
+                    "assets": release.get("assets") or [], "page": release.get("html_url"),
+                    "route": route}
     # GitHub Release API order is not guaranteed to be semantic-version order:
     # do not offer RC 18 if RC 19 is also published later in the response.
     return best
@@ -92,7 +117,8 @@ def release_info(current_version: str, channel: str = "stable", timeout: int = 1
 
 
 def release_notes(current_version: str, previous_version: str | None = None,
-                  history: bool = False, timeout: int = 10) -> list[dict]:
+                  history: bool = False, timeout: int = 8,
+                  endpoints: list[str] | None = None) -> list[dict]:
     """Read real published release notes, never an unverified future changelog.
 
     Startup returns the installed version (or published versions after the
@@ -107,20 +133,35 @@ def release_notes(current_version: str, previous_version: str | None = None,
         raise ValueError("Invalid previous release version")
     if not isinstance(history, bool):
         raise ValueError("Invalid release history mode")
-    req = Request(API + "?per_page=30",
-                  headers={"Accept": "application/vnd.github+json", "User-Agent": "StudyFlow-Updater"})
-    try:
-        with urlopen(req, timeout=timeout) as response:
-            data = json.load(response)
-    except HTTPError as exc:
-        if exc.code == 404:
-            return []
-        code = "UPDATE_RATE_LIMITED" if _http_rate_limited(exc) else "UPDATE_NETWORK_FAILED"
-        raise UpdateError(code, "GitHub changelog lookup failed") from exc
-    except (URLError, TimeoutError, OSError) as exc:
-        raise UpdateError("UPDATE_NETWORK_FAILED", "GitHub changelog lookup failed") from exc
-    except (json.JSONDecodeError, UnicodeError) as exc:
-        raise UpdateError("UPDATE_RELEASE_INVALID", "Invalid changelog metadata") from exc
+    bases = list(endpoints) if endpoints else [API]
+    data = None
+    failure: UpdateError | None = None
+    for base in bases:
+        req = Request(base.rstrip("/") + "?per_page=30",
+                      headers={"Accept": "application/vnd.github+json", "User-Agent": "StudyFlow-Updater"})
+        try:
+            with urlopen(req, timeout=timeout) as response:
+                data = json.load(response)
+            break
+        except HTTPError as exc:
+            if exc.code == 404 and base.rstrip("/") == API:
+                return []
+            if failure is None:
+                code = "UPDATE_RATE_LIMITED" if _http_rate_limited(exc) else "UPDATE_NETWORK_FAILED"
+                failure = UpdateError(code, "GitHub changelog lookup failed")
+            continue
+        except (URLError, TimeoutError, OSError) as exc:
+            if failure is None:
+                failure = UpdateError("UPDATE_NETWORK_FAILED", "GitHub changelog lookup failed")
+            continue
+        except (json.JSONDecodeError, UnicodeError) as exc:
+            if failure is None:
+                failure = UpdateError("UPDATE_RELEASE_INVALID", "Invalid changelog metadata")
+            continue
+    if data is None:
+        if failure is not None:
+            raise failure
+        return []
     if not isinstance(data, list) or any(not isinstance(row, dict) for row in data):
         raise UpdateError("UPDATE_RELEASE_INVALID", "Invalid changelog metadata")
     entries = []

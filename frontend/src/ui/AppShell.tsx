@@ -22,13 +22,13 @@ import "./accent.css";
 export type Page="home"|"platform-xuexitong"|"records"|"logs";
 const workspaceNavigation:{id:Page;label:string;icon:LucideIcon}[]=[
   {id:"home",label:"首页",icon:LayoutDashboard},
-  {id:"platform-xuexitong",label:"某平台",icon:BookOpen},
+  {id:"platform-xuexitong",label:"学习通",icon:BookOpen},
   {id:"records",label:"学习记录",icon:History},
   {id:"logs",label:"日志中心",icon:Activity}
 ];
 const titles:Record<Page,string>={
   home:"学习总览",
-  "platform-xuexitong":"某平台",
+  "platform-xuexitong":"学习通",
   records:"学习记录",logs:"日志中心"
 };
 

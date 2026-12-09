@@ -15,7 +15,8 @@ from . import updater, update_sources
 from studyflow.core import paths as app_paths
 
 # RC-only release line: new installations follow beta; persisted user preferences win.
-DEFAULTS = {"channel": "beta", "mode": "download", "source": "auto", "fallback": True}
+DEFAULTS = {"channel": "beta", "mode": "download", "source": "auto",
+            "mirror": "auto", "fallback": True}
 
 
 def home() -> Path:
@@ -34,6 +35,7 @@ def _validated(value: object) -> dict:
     if (result["channel"] not in ("stable", "beta")
             or result["mode"] not in ("notify", "download")
             or result["source"] not in ("auto", "github", "proxy")
+            or (result["mirror"] != "auto" and result["mirror"] not in update_sources.PROXIES)
             or type(result["fallback"]) is not bool):
         raise ValueError("INVALID_UPDATE_SETTINGS")
     return result
@@ -86,7 +88,12 @@ def _release(current: str) -> dict | None:
     if not isinstance(current, str) or len(current) > 80:
         raise ValueError("INVALID_UPDATE_SETTINGS")
     updater.version_parts(current)
-    return updater.release_info(current, channel=preferences()["channel"])
+    pref = preferences()
+    return updater.release_info(
+        current,
+        channel=pref["channel"],
+        endpoints=update_sources.api_endpoints(pref["source"], pref["fallback"], pref["mirror"]),
+    )
 
 
 def check(current: str) -> dict:
@@ -94,6 +101,7 @@ def check(current: str) -> dict:
     return {"release": {
         "version": release["version"], "notes": str(release.get("notes") or "")[:30000],
         "downloadable": _installer(release) is not None,
+        "route": str(release.get("route") or ""),
     } if release else None}
 
 
@@ -104,7 +112,11 @@ def latest() -> dict:
     version order. Never offer a draft or a release without a verifiable x64
     installer as the desktop "GitHub latest" destination.
     """
-    release = updater.release_info("0.0.0", channel="beta")
+    pref = preferences()
+    release = updater.release_info(
+        "0.0.0", channel="beta",
+        endpoints=update_sources.api_endpoints(pref["source"], pref["fallback"], pref["mirror"]),
+    )
     if release is None or _installer(release) is None:
         return {"version": None}
     version = release["version"]
@@ -114,12 +126,16 @@ def latest() -> dict:
 
 
 def changelog(current: str, previous: str | None = None, history: bool = False) -> dict:
-    return {"entries": updater.release_notes(current, previous_version=previous, history=history)}
+    pref = preferences()
+    return {"entries": updater.release_notes(
+        current, previous_version=previous, history=history,
+        endpoints=update_sources.api_endpoints(pref["source"], pref["fallback"], pref["mirror"]),
+    )}
 
 
 def sources() -> dict:
     """Public proxies require no setup; version metadata still comes from GitHub."""
-    return {"github": True, "proxy": True}
+    return {"github": True, "proxy": True, "mirrors": list(update_sources.PROXIES)}
 
 
 def download(current: str, version: str) -> dict:
@@ -147,7 +163,7 @@ def download(current: str, version: str) -> dict:
     if not update_sources.trusted_release_url(url):
         raise updater.UpdateError("UPDATE_ASSET_UNAVAILABLE", "Invalid GitHub release asset")
     pref = preferences()
-    order = update_sources.source_order(pref["source"], pref["fallback"])
+    order = update_sources.source_order(pref["source"], pref["fallback"], pref["mirror"])
     last_error = None
     for source in order:
         try:

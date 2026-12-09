@@ -6,7 +6,7 @@ import {XuexitongHeartbeatPanel} from "./components/XuexitongHeartbeatPanel";
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {
   Activity,ArrowLeft,BookOpen,CheckCircle2,ChevronRight,CircleGauge,
-  History,ListChecks,ListTree,Search,SlidersHorizontal,X
+  History,ListChecks,ListTree,Search,X
 } from "lucide-react";
 import {initialPlatforms} from "./platforms";
 import {invalidateCourseSync,newCourseSyncCheckpoint,shouldStartCourseSync} from "./courseAutoSync";
@@ -182,10 +182,10 @@ export default function App({onStartupReady}: {onStartupReady?:()=>void}={}){
         if(!runId||notifiedRuns.current.has(runId))return;
         notifiedRuns.current.add(runId);
         const stats=status.stats;
-        const body=(status.course_title||"某平台")+"：已完成 "+stats.tasks_done
+        const body=(status.course_title||"学习通")+"：已完成 "+stats.tasks_done
           +" 个任务点 · "+stats.chapters_done+" 个章节";
         const shown=await notifyTaskFinished("prismxxt · 任务完成",body);
-        recordEvent("某平台","任务完成",shown?"success":"info",body,{runId});
+        recordEvent("学习通","任务完成",shown?"success":"info",body,{runId});
       }catch{/* 状态轮询失败不打扰用户。 */}
     };
     const timer=window.setInterval(()=>void poll(),4000);
@@ -398,14 +398,6 @@ export default function App({onStartupReady}: {onStartupReady?:()=>void}={}){
     const selected=activeSelectedCourse?.platform===platform?activeSelectedCourse:null;
     return <div className="sf-platform-workspace">
       {!selected&&<div className="sf-platform-toolbar actions" role="group" aria-label="平台操作">
-        <button type="button" className="secondary" onClick={()=>{
-          setPlatformLoginExpanded(previous=>({...previous,[platform]:true}));
-          openPlatformSettings(platform,"account");
-        }}>账号与连接</button>
-        <button type="button" className="secondary sf-platform-settings-action"
-          onClick={()=>openPlatformSettings(platform,"parameters")}>
-          <SlidersHorizontal size={15}/>平台设置
-        </button>
         <button type="button" className="secondary"
           disabled={!desktop||Boolean(busy)||syncFeedback[platform].phase==="syncing"||platforms[platform].status!=="connected"}
           onClick={()=>void sync(platform,true)}>{syncFeedback[platform].phase==="syncing"?"课程同步中…":"同步课程列表"}</button>
@@ -508,7 +500,7 @@ export default function App({onStartupReady}: {onStartupReady?:()=>void}={}){
             </div>
             <div className="sf-course-mode-bar">
               <strong>刷课方式</strong>
-              <div className="sf-zd-mode-options" role="group" aria-label="某平台刷课方式">
+              <div className="sf-zd-mode-options" role="group" aria-label="学习通刷课方式">
                 <button type="button" className={xuexitongRunner==="heartbeat"?"active":""}
                   aria-pressed={xuexitongRunner==="heartbeat"}
                   onClick={()=>setXuexitongRunner("heartbeat")}>本地心跳（无浏览器）</button>
@@ -523,7 +515,7 @@ export default function App({onStartupReady}: {onStartupReady?:()=>void}={}){
               </div>
               :<div className="sf-course-run-panel" id={scope+"run-browser"} aria-label="浏览器自动化">
                 <XuexitongAutomationPanel course={course} desktop={desktop} compact
-                  onEvent={(action,result,detail,context)=>recordEvent("某平台",action,result,detail,context)}/>
+                  onEvent={(action,result,detail,context)=>recordEvent("学习通",action,result,detail,context)}/>
               </div>}
           </section>
         </div>
@@ -583,7 +575,7 @@ export default function App({onStartupReady}: {onStartupReady?:()=>void}={}){
               :syncFeedback[platform].phase==="failed"
                 ?"读取失败："+syncFeedback[platform].error+"；请点击「同步课程列表」重试。"
                 :"已自动尝试读取当前平台课程；如课程尚未出现，可点击「同步课程列表」重试。"
-              :"请点击上方「账号与连接」登录当前平台，登录通过后会自动同步真实课程。"}
+              :"请点击下方「前往账号登录」登录当前平台，登录通过后会自动同步真实课程。"}
           action={platforms[platform].status!=="connected"
             ?<button className="secondary" type="button"
               onClick={()=>{
