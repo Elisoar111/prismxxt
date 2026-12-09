@@ -41,14 +41,32 @@ import {notifyTaskFinished} from "./notifications";
 
 const ACTIVITY_KEY="studyflow.activity.v1";
 const PLATFORM_LOGIN_EXPANDED_KEY="studyflow.nav.platform-login-expanded";
+const RECENT_COURSES_KEY="studyflow.courses.recent";
 type CourseSyncPhase="idle"|"syncing"|"synced"|"failed";
 type PlatformSettingsSection="account"|"parameters"|"advanced";
 type CourseSyncFeedback={phase:CourseSyncPhase;error:string};
+type RecentCourseVisit={platform:Platform;course_id:string;at:number};
 function readPlatformLoginExpanded():Record<Platform,boolean>{
   try{
     const saved=JSON.parse(window.localStorage.getItem(PLATFORM_LOGIN_EXPANDED_KEY)||"{}");
     return {xuexitong:saved.xuexitong===true};
   }catch{return {xuexitong:false};}
+}
+
+function readRecentCourses():RecentCourseVisit[]{
+  try{
+    const saved=JSON.parse(window.localStorage.getItem(RECENT_COURSES_KEY)||"[]");
+    if(!Array.isArray(saved))return [];
+    const seen=new Set<string>();
+    return saved.filter((visit):visit is RecentCourseVisit=>{
+      if(!visit||visit.platform!=="xuexitong"||typeof visit.course_id!=="string"||
+        !visit.course_id||!Number.isFinite(visit.at))return false;
+      const key=visit.platform+":"+visit.course_id;
+      if(seen.has(key))return false;
+      seen.add(key);
+      return true;
+    }).slice(0,20);
+  }catch{return [];}
 }
 
 function readActivity():ActivityEntry[]{
@@ -87,6 +105,11 @@ export default function App({onStartupReady}: {onStartupReady?:()=>void}={}){
     try{window.localStorage.setItem("studyflow.cards.compact",String(compactCards));}
     catch{/* Preference remains available for this session. */}
   },[compactCards]);
+  const [recentCourses,setRecentCourses]=useState<RecentCourseVisit[]>(readRecentCourses);
+  useEffect(()=>{
+    try{window.localStorage.setItem(RECENT_COURSES_KEY,JSON.stringify(recentCourses));}
+    catch{/* Recent visits remain available for this session. */}
+  },[recentCourses]);
   const [courseCatalogOpen,setCourseCatalogOpen]=useState(()=>{
     try{
       const saved=window.localStorage.getItem("studyflow.course.catalog-open");
@@ -336,6 +359,10 @@ export default function App({onStartupReady}: {onStartupReady?:()=>void}={}){
     }
   }
   function inspectCourse(course:Course){
+    setRecentCourses(previous=>[
+      {platform:course.platform,course_id:course.course_id,at:Date.now()},
+      ...previous.filter(visit=>!(visit.platform===course.platform&&visit.course_id===course.course_id)),
+    ].slice(0,20));
     setPlatformSettingsOpen(null);setSelectedCourse(course);
     setPage(("platform-"+course.platform) as Page);
   }
@@ -435,9 +462,13 @@ export default function App({onStartupReady}: {onStartupReady?:()=>void}={}){
     <article className="sf-metric-card"><span className="sf-metric-icon progress"><CircleGauge size={21}/></span><div><small>待核验课程</small><strong>{courses.length-verifiedCourses.length}<em>门</em></strong></div></article>
   </section>;
 
+  const recentCourseList=recentCourses
+    .map(visit=>courses.find(course=>course.platform===visit.platform&&course.course_id===visit.course_id))
+    .filter((course):course is Course=>Boolean(course))
+    .slice(0,4);
   const renderRecentCourses=()=> <section className="sf-recent-section">
     <div className="section-head">
-      <h3>课程概览</h3>
+      <h3>最近浏览</h3>
       <button className="text-button" type="button" onClick={()=>goPlatform("xuexitong")}>
         查看课程<ChevronRight size={16}/>
       </button>
@@ -446,8 +477,12 @@ export default function App({onStartupReady}: {onStartupReady?:()=>void}={}){
       ?<EmptyState icon={BookOpen} title="暂无已同步课程"
           description="先完成平台登录，连接验证通过后会自动同步真实课程。"
           action={<button className="secondary" type="button" onClick={()=>goPlatform("xuexitong",true)}>管理平台登录</button>}/>
+      :recentCourseList.length===0
+        ?<EmptyState icon={BookOpen} title="暂无最近浏览的课程"
+          description="打开任意课程后，会在这里保留最近浏览记录。"
+          action={<button className="secondary" type="button" onClick={()=>goPlatform("xuexitong")}>浏览课程</button>}/>
       :<div className="sf-recent-list">
-        {courses.slice(0,4).map(course=>{
+        {recentCourseList.map(course=>{
           const data=presentCourse(course);
           return <article className="sf-recent-row" key={course.platform+":"+course.course_id}>
             <CourseThumb course={course}/>
