@@ -767,9 +767,17 @@ fn probe_writable(dir: &Path) -> bool {
         return false;
     }
     let probe = dir.join(".studyflow-write-test");
-    let written = fs::write(&probe, b"ok").is_ok();
+    if fs::write(&probe, b"ok").is_err() {
+        return false;
+    }
+    // WebView2 recreates its cache subfolders at startup. A folder that
+    // accepts files but denies deleting children (common in build output and
+    // protected directories) still fails with "access denied", so the probe
+    // has to exercise a nested create/delete as well.
+    let nested = dir.join(".studyflow-dir-test");
+    let nested_ok = fs::create_dir(&nested).is_ok() && fs::remove_dir(&nested).is_ok();
     let _ = fs::remove_file(&probe);
-    written
+    nested_ok
 }
 
 fn webview_candidates() -> Vec<PathBuf> {
@@ -867,9 +875,15 @@ pub fn run() {
         .manage(official_login::OfficialLoginState::default())
         .setup(|app| {
             // Built-in Windows tray; no OCS UI or second browser/HTTP listener.
-            let show = MenuItem::with_id(app, "tray-show", "显示 prismxxt", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "tray-quit", "完全退出 prismxxt", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &quit])?;
+            let step = |name: &str, error: tauri::Error| {
+                std::io::Error::new(std::io::ErrorKind::Other, format!("{name}: {error}"))
+            };
+            let show = MenuItem::with_id(app, "tray-show", "显示 prismxxt", true, None::<&str>)
+                .map_err(|error| step("tray-menu-show", error))?;
+            let quit = MenuItem::with_id(app, "tray-quit", "完全退出 prismxxt", true, None::<&str>)
+                .map_err(|error| step("tray-menu-quit", error))?;
+            let menu = Menu::with_items(app, &[&show, &quit])
+                .map_err(|error| step("tray-menu", error))?;
             let icon = app.default_window_icon().ok_or_else(|| {
                 std::io::Error::new(std::io::ErrorKind::NotFound, "prismxxt icon missing")
             })?.clone();
@@ -895,7 +909,8 @@ pub fn run() {
                         show_main_from_tray(tray.app_handle());
                     }
                 })
-                .build(app)?;
+                .build(app)
+                .map_err(|error| step("tray-build", error))?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
